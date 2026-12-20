@@ -68,7 +68,7 @@ Release local.4 rejoins saved Wi-Fi and advertises the profile's randomly assign
 
 Use `python scripts/cube.py play ready.gif --resume` to remember a trusted file across restarts. Check the `startup` filename in `state`. The address banner stays visible for about six seconds before playback. If the router is offline the cube tries the saved media after 15 seconds. Early boot failures skip auto-play to allow recovery. Stop, a different display scene, or playback without `--resume` clears this selection. Brightness and live applet data remain volatile.
 
-Playback is queued. To verify, wait a few seconds and check `state` for mode `gif` and the requested filename. The decoder releases its memory during HTTPS connections, so even a status check restarts the loop. Avoid frequent polling. Mode `gif_error` means the cube could not start or resume playback.
+Playback is queued. To verify, wait a few seconds and check `state` for mode `gif` and the requested filename. The decoder releases its memory during HTTPS connections, so even a status check restarts the loop. Avoid frequent polling. Mode `gif_retry` indicates a brief recovery window. If the decoder still fails after two retries, the cube reports `gif_error`.
 
 Release local.3 separates the two 8 KiB LZW buffers from the decoder object so GIF playback can resume on a fragmented heap. The total memory requirement is similar. The build verifies the three AnimatedGIF 2.2.3 source files and generates the modified copy under `.pio/build`, retaining the original 12-bit dictionary. Review [the generator](scripts/split_gif.py) before changing the library version.
 

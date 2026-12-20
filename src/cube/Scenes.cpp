@@ -14,6 +14,7 @@ static int rotation = LCD_ROTATION;
 static time_t lastMinute = -1;
 static bool resume = false;
 static Startup startup;
+static PlaybackRetry retry;
 static bool remember = false;
 
 void armStartup(uint32_t wait) {
@@ -42,6 +43,8 @@ static void line(const char *value, int size, int y, uint16_t ink, uint16_t back
 
 void clear() {
     DisplayManager::stopGif();
+    retry.reset();
+    remember = false;
     currentGif = "";
     resume = false;
     mode = "blank";
@@ -71,14 +74,21 @@ void refreshDisplay() {
         resume = true;
     }
     if (resume) {
+        if (!retry.ready(millis())) return;
         resume = false;
         if (!DisplayManager::playGifFullScreen(String("/cube/") + currentGif)) {
-            remember = false;
+            DisplayManager::releaseDecoder();
+            if (retry.defer(millis())) {
+                resume = true;
+                mode = "gif_retry";
+                return;
+            }
             clear();
             mode = "gif_error";
             return;
         }
         mode = "gif";
+        retry.reset();
         if (remember) {
             startup.save(LittleFS, currentGif.c_str());
             remember = false;
@@ -163,6 +173,7 @@ int render(Op op, JsonDocument &doc) {
         if (!LittleFS.exists(path)) return 404;
         if (!doc["resume"].isNull() && !doc["resume"].is<bool>()) return 400;
         remember = doc["resume"] | false;
+        retry.reset();
         startup.cancel();
         if (!remember) cancelStartup();
         currentGif = name;

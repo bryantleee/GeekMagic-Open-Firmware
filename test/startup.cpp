@@ -37,6 +37,13 @@ struct Memory {
 };
 
 int main() {
+    cube::PlaybackRetry retry;
+    assert(retry.ready(0));
+    assert(retry.defer(0xfffffff0) && !retry.ready(0) && retry.ready(350));
+    assert(retry.defer(350) && !retry.ready(1549) && retry.ready(1550));
+    assert(!retry.defer(1550));
+    retry.reset();
+    assert(retry.ready(1551) && retry.defer(1551));
     Memory fs;
     cube::Startup pick;
     pick.read(fs);

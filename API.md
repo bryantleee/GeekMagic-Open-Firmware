@@ -20,7 +20,7 @@ All commands below use `/api/v1` as a prefix. Send one request per connection. U
 
 Text uses printable ASCII with scale 1–6, default 2. Each character occupies 6 × 8 pixels times scale. Rows are horizontally centered. The optional `y` is the top coordinate and defaults to vertical centering. Keep rows within 240 × 240. Colors use six hexadecimal digits after #. Invalid rows leave the current scene intact.
 
-During an HTTPS connection the display holds the last frame and releases decoder memory. Playback restarts at the beginning afterward. A failed decoder open results in `mode: gif_error`. Use event-driven updates instead of repeated polling. A controller can restore the desired scene after a reboot. A Home Assistant integration can render a new JSON scene for a changed sensor without writing to flash.
+During an HTTPS connection the display holds the last frame and releases decoder memory. Playback restarts at the beginning afterward. Release local.4 retries a failed decoder open after 350 ms and then 1200 ms with mode `gif_retry`. A persistent failure results in `gif_error`. Use event-driven updates instead of repeated polling. A controller can restore the desired scene after a reboot. A Home Assistant integration can render a new JSON scene for a changed sensor without writing to flash.
 
 ## Administrator
 

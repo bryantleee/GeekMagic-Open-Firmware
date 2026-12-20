@@ -3,6 +3,24 @@
 #include "cube/Policy.h"
 
 namespace cube {
+// The TCP stack may hold buffers briefly after a client closes. Do not
+// block the API or spin on a file that cannot be decoded.
+class PlaybackRetry {
+    uint32_t since = 0;
+    uint8_t attempts = 0;
+public:
+    void reset() { attempts = 0; }
+    bool ready(uint32_t now) const {
+        return !attempts || elapsed(now, since, attempts == 1 ? 350 : 1200);
+    }
+    bool defer(uint32_t now) {
+        if (attempts >= 2) return false;
+        ++attempts;
+        since = now;
+        return true;
+    }
+};
+
 // Only a validated media basename is persistent. Store it outside the media
 // directory so it cannot appear in inventory or be replaced via a GIF upload.
 class Startup {
