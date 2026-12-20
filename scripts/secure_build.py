@@ -5,7 +5,7 @@ import subprocess
 Import("env")
 script = str(Path(env.subst("$PROJECT_DIR")) / "scripts" / "identity.py")
 directory = Path(env.subst("$BUILD_DIR")) / "identity"
-cmd = [env.subst("$PYTHONEXE"), script]
+cmd = [env.subst("$PYTHONEXE"), script, "--target", env.subst("$PIOENV")]
 subprocess.run(cmd + ["header", str(directory / "DeviceIdentity.h")], check=True)
 env.Append(CPPPATH=[str(directory)])
 

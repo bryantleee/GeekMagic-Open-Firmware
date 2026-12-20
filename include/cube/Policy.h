@@ -12,7 +12,7 @@ constexpr size_t MAX_GIFS = 20;
 enum class Role { None, Display, Admin };
 enum class Op {
     None, State, Text, Screen, Brightness, Play, Stop, List, Rotation, Clock,
-    Upload, Delete, Network, Update, Reboot, Setup, Initialize
+    Upload, Delete, Network, Update, Reboot, Setup, Initialize, Health
 };
 struct Route {
     const char *method;
@@ -22,6 +22,7 @@ struct Route {
     bool pairing;
 };
 constexpr Route routes[] = {
+    {"GET", "/api/v1/health", Op::Health, Role::Admin, false},
     {"GET", "/api/v1/display/state", Op::State, Role::Display, false},
     {"POST", "/api/v1/display/text", Op::Text, Role::Display, false},
     {"POST", "/api/v1/display/screen", Op::Screen, Role::Display, false},
@@ -40,8 +41,13 @@ constexpr Route routes[] = {
     {"POST", "/api/v1/storage/initialize", Op::Initialize, Role::Admin, false},
 };
 
-inline Op authorize(const char *method, const char *path, Role role, bool pairing) {
+inline Op authorize(const char *method, const char *path, Role role, bool pairing, bool rescue = false) {
     for (const auto &r : routes) {
+        if (rescue) {
+            if (role == Role::Admin && (r.op == Op::Update || r.op == Op::Health) &&
+                !strcmp(method, r.method) && !strcmp(path, r.path)) return r.op;
+            continue;
+        }
         if (!strcmp(method, r.method) && !strcmp(path, r.path) && (!pairing || r.pairing)
             && (pairing || r.op != Op::Network)
             && (role == Role::Admin || role == r.minimum)) return r.op;

@@ -12,8 +12,42 @@ from pathlib import Path
 import re
 import socket
 import ssl
+import struct
 
 from identity import profile
+
+
+def encrypted_records(package, key):
+    """Use fresh transfer IDs even when retrying from the same workstation."""
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    cipher = AESGCM(key)
+    transfer = os.urandom(8)
+    header = struct.pack("<8sI8s", b"CUBEGCM2", len(package), transfer)
+    yield header
+    for index, start in enumerate(range(0, len(package), 1024)):
+        nonce = transfer + struct.pack("<I", index)
+        yield cipher.encrypt(nonce, package[start:start+1024], header)
+
+
+def install():
+    from verify_build import verify_package
+    p = profile()
+    package = (p/"build/update.signed.bin").read_bytes()
+    verify_package(p, package)
+    code = "".join(getpass("Both rows of the install key on the cube (32 hex digits): ").split())
+    if not re.fullmatch("[a-fA-F0-9]{32}", code):
+        raise ValueError("Invalid install key")
+    try:
+        wire = b"".join(encrypted_records(package, bytes.fromhex(code)))
+    except ImportError as exc:
+        raise ValueError("Wireless installation requires the Python cryptography package") from exc
+    with socket.create_connection(("192.168.4.1", 8080), timeout=12) as stream:
+        stream.settimeout(180)
+        stream.sendall(wire)
+        with stream.makefile("rb") as reply:
+            if reply.readline(16) != b"OK\n":
+                raise ValueError("No install acknowledgment. Check the cube before retrying.")
+    print("Transfer acknowledged. Keep power on and wait for the Cube setup screen.")
 
 
 def send(host, role, method, path, body=None, filename=None, port=443):
@@ -64,7 +98,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default=os.environ.get("CUBE_HOST"))
     commands = parser.add_subparsers(required=True, dest="action")
-    for action in ("state", "list", "stop", "clock", "setup", "reboot", "update"):
+    for action in ("state", "list", "stop", "clock", "setup", "reboot", "update", "health", "install"):
         commands.add_parser(action)
     commands.add_parser("initialize-media").add_argument("--erase-media", action="store_true", required=True)
     wifi = commands.add_parser("pair")
@@ -81,18 +115,21 @@ def main():
     for action in ["brightness", "rotation"]:
         commands.add_parser(action).add_argument("value", type=int)
     args = parser.parse_args()
+    if args.action == "install":
+        return install()
     if args.action == "pair":
         args.host = args.host or "192.168.4.1"
     if not args.host:
         parser.error("Set --host or CUBE_HOST to the cube's displayed IPv4 address")
     plan = {"state": ("GET", "display/state"), "list": ("GET", "gif"),
+            "health": ("GET", "health"),
             "stop": ("POST", "gif/stop"), "play": ("POST", "gif/play"),
             "upload": ("PUT", "gif"), "delete": ("DELETE", "gif"),
             "setup": ("POST", "setup"), "reboot": ("POST", "reboot"),
             "update": ("POST", "ota/fw"), "pair": ("POST", "wifi/connect"),
             "initialize-media": ("POST", "storage/initialize")}
     method, path = plan.get(args.action, ("POST", "display/" + args.action))
-    admin = args.action in {"setup", "pair", "update", "upload", "delete", "initialize-media", "reboot"}
+    admin = args.action in {"setup", "pair", "update", "upload", "delete", "initialize-media", "reboot", "health"}
     body = None
     filename = None
     if args.action == "pair":
@@ -114,7 +151,9 @@ def main():
             parser.error("GIF must be 14 bytes to 512 KiB")
         body = args.file.read_bytes()
     elif args.action == "update":
+        from verify_build import verify_package
         body = (profile() / "build" / "update.signed.bin").read_bytes()
+        verify_package(profile(), body)
     elif args.action == "initialize-media":
         body = {"confirm": "ERASE MEDIA"}
     print(json.dumps(send(args.host, "admin" if admin else "display", method, path, body, filename), indent=2))

@@ -24,16 +24,17 @@ During an HTTPS connection the display holds the last frame and releases decoder
 
 ## Administrator
 
-The admin token also permits display actions in normal operation. The temporary setup network accepts **only** Wi-Fi provisioning and signed firmware uploads, both authenticated as admin.
+The admin token also permits display actions in normal operation. The temporary setup network accepts only Wi-Fi provisioning and signed firmware uploads. The rescue network accepts only health checks and signed firmware uploads. Both networks require admin authentication. The temporary wireless installer has a separate encrypted transfer protocol and no API or home network credentials.
 
 | Request | Data and result |
 |---|---|
-| POST /wifi/connect | Setup only. `ssid` (1–32 bytes), `password` (8–63 bytes), optional `ntp` private IPv4 address and `offset` UTC minutes from −720 to 840. Reboots on save. |
+| GET /health | Normal and rescue. Returns `version`, `release`, `uptime_s`, `reset_reason`, `free_heap`, `largest_free_block`, `flash_bytes`, `ota_bytes`, `storage`, `rescue`, `boot_failures`, `boot_confirmed` and `wifi_rollback`. Memory sizes are bytes, sampled during HTTPS. OTA space is the staging area before the package limit. Failure counters and rollback describe the current boot. |
+| POST /wifi/connect | Setup only. `ssid` (1–32 bytes), `password` (8–63 bytes), optional `ntp` private IPv4 address and `offset` UTC minutes from −720 to 840. HTTP 202 queues a 30-second trial. Check the resulting IP and health before assuming success. |
 | POST /setup | Requests one protected setup window after restart. |
 | PUT /gif | Binary `image/gif` body and `X-Filename` header. The device stages the file before renaming. Only upload trusted images. Header and size checks do not guarantee a valid stream. |
 | DELETE /gif | JSON `name` field. |
 | POST /storage/initialize | Explicit destructive opt-in for an unmounted filesystem. See [the guide](readme.md). |
-| POST /ota/fw | Signed binary with `application/octet-stream`. The verification key is fixed by the original profile. Reboots only after accepted update. |
+| POST /ota/fw | `update.signed.bin` with `application/octet-stream`, maximum 1 MiB. The signed target, size and release must match this model and a strictly newer release. Accepts the original profile's signing key only. HTTP 200 means staged for reboot. Confirm the new release after restart. |
 | POST /reboot | Restart the cube. |
 
 Requests for an unknown operation or outside the active role return 403. Missing or incorrect credentials return 401. Other errors include 400 for invalid data, 404 for missing media, 409 for incompatible state, 413 for a size limit, 422 for rejected content and 507 for a storage error.

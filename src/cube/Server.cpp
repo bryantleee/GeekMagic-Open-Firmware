@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "cube/App.h"
 #include "cube/Http.h"
+#include "cube/Update.h"
 #include "DeviceIdentity.h"
 #include <LittleFS.h>
 #include <WiFiClientSecure.h>
 #include <WiFiServerSecure.h>
-#include <Updater.h>
-#include <memory>
 
 namespace cube {
 using Client = BearSSL::WiFiClientSecure;
@@ -15,18 +14,18 @@ static bool listening = false;
 static uint8_t buffer[1024];
 static uint32_t started;
 
-void startServer() {
+bool startServer() {
     using namespace identity;
     static BearSSL::X509List chain(TLS_CERT, sizeof(TLS_CERT));
     static BearSSL::PrivateKey key(TLS_KEY, sizeof(TLS_KEY));
     if (!key.isEC() || chain.getCount() != 1 || !server.setSSLVersion(BR_TLS12, BR_TLS12)) {
-        banner("TLS setup error", "Use serial");
-        return;
+        return false;
     }
     server.setECCert(&chain, BR_KEYTYPE_EC, &key);
     server.setBufferSizes(4096, 1024);
     server.begin();
-    listening = true;
+    listening = server.status() != 0;
+    return listening;
 }
 
 void stopServer() {
@@ -143,32 +142,14 @@ static int upload(Client &client, const Request &req) {
     return status;
 }
 
-// The only OTA path. The matching RSA private key never leaves the build host.
 static int firmware(Client &client, const Request &req) {
-    if (!req.binary || req.length <= 4096 || req.length > ESP.getFreeSketchSpace()) return 413;
-    BearSSL::PublicKey signer(identity::SIGNER, sizeof(identity::SIGNER));
-    if (!signer.isRSA()) return 500;
-    BearSSL::HashSHA256 hash;
-    BearSSL::SigningVerifier verifier(&signer);
-    Update.installSignature(&hash, &verifier);
-    if (!pairing) clear();
-    bool ok = Update.begin(req.length, U_FLASH);
-    if (ok) {
-        for (size_t left = req.length; left;) {
-            size_t n = std::min(sizeof(buffer), left);
-            if (!readExact(client, buffer, n, 180000) || Update.write(buffer, n) != n) {
-                ok = false;
-                break;
-            }
-            left -= n;
-            yield();
-        }
-        // Require the complete signed length, including on interrupted transfers.
-        ok = Update.end(false) && ok;
-    }
-    Update.installSignature(nullptr, nullptr);
-    restarting = ok;
-    return ok ? 200 : 422;
+    if (!req.binary) return 400;
+    if (!pairing && !rescue) clear();
+    const int code = installPackage(req.length, buffer, [&](uint8_t *data, size_t size) {
+        return readExact(client, data, size, 180000);
+    }, false);
+    restarting = code == 200;
+    return code;
 }
 
 static int dispatch(Client &client, JsonDocument &reply) {
@@ -177,7 +158,7 @@ static int dispatch(Client &client, JsonDocument &reply) {
     const Role role = identify(req.bearer);
     memset(req.bearer, 0, sizeof(req.bearer));
     if (role == Role::None) return 401;
-    const Op op = authorize(req.method, req.path, role, pairing);
+    const Op op = authorize(req.method, req.path, role, pairing, rescue);
     if (op == Op::None) return 403;
     if (op == Op::Update) return firmware(client, req);
     if (op == Op::Upload) return upload(client, req);
@@ -189,6 +170,7 @@ static int dispatch(Client &client, JsonDocument &reply) {
                             DeserializationOption::NestingLimit(4)) || !doc.is<JsonObject>()) return 400;
     }
     switch (op) {
+        case Op::Health: health(reply); return 200;
         case Op::State: state(reply); return 200;
         case Op::Network: return configure(doc);
         case Op::Reboot: restarting = true; return 200;
@@ -217,7 +199,7 @@ static int dispatch(Client &client, JsonDocument &reply) {
 
 void serve() {
     if (!listening || !server.hasClient()) return;
-    suspendPlayback();
+    if (!rescue) suspendPlayback();
     Client client = server.accept();
     if (!client || setupExpired()) return;
     started = millis();

@@ -4,20 +4,20 @@
 #include <ArduinoJson.h>
 #include <ESP8266WiFi.h>
 #include "cube/Policy.h"
+#include "cube/Safety.h"
 
 namespace cube {
-constexpr char VERSION[] = "2.0.0-local.1";
 struct Settings {
     uint32_t magic;
+    uint32_t generation;
     char ssid[33];
     char password[64];
     char ntp[16];
     int16_t offsetMinutes;
-    bool paired;
-    bool setupRequested;
 };
 extern Settings settings;
 extern bool pairing;
+extern bool rescue;
 extern bool mounted;
 extern bool restarting;
 extern String currentGif;
@@ -28,7 +28,8 @@ void suspendPlayback();
 void clear();
 int render(Op op, JsonDocument &doc);
 void state(JsonDocument &out);
-void startServer();
+bool startServer();
+void health(JsonDocument &out);
 void stopServer();
 void serve();
 int configure(JsonDocument &doc);

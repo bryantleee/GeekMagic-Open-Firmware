@@ -14,7 +14,9 @@ jobs:
         run: |
           c++ -std=c++17 -Wall -Wextra -Werror -Iinclude test/policy.cpp -o "$RUNNER_TEMP/test-policy"
           "$RUNNER_TEMP/test-policy"
-          python3 test/test_controller.py -v
+          python3 -m venv "$RUNNER_TEMP/controller"
+          "$RUNNER_TEMP/controller/bin/python" -m pip install cryptography
+          "$RUNNER_TEMP/controller/bin/python" test/test_controller.py -v
       - name: Build with an ephemeral profile
         run: |
           umask 077
@@ -24,5 +26,5 @@ jobs:
           python -m pip install platformio==6.2.0
           python scripts/identity.py init
           pio run
-          python scripts/verify_build.py
+          python scripts/preflight.py
         # No cache, release or artifact upload. Binaries contain private keys.

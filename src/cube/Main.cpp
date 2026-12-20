@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "cube/App.h"
+#include "cube/Hardware.h"
 #include "display/DisplayManager.h"
-#include <EEPROM.h>
 #include <LittleFS.h>
 #include <Crypto.h>
 #include "DeviceIdentity.h"
@@ -10,34 +10,66 @@
 namespace cube {
 Settings settings{};
 bool pairing = false;
+bool rescue = false;
 bool mounted = false;
 bool restarting = false;
-static bool online = false;
-static bool expired = false;
-static uint32_t opened = 0;
-static uint32_t stationSince = 0;
-constexpr uint32_t MAGIC = 0x474d0201;
+static Settings candidate{};
+static bool trial = false, pending = false, rolledBack = false;
+static bool online = false, expired = false, blocked = false;
+static bool confirmed = false, setupOnRestart = false;
+static uint32_t opened = 0, stationSince = 0, bootFailures = 0;
+static uint32_t activeRecord = 0;
+constexpr uint32_t MAGIC = 0x474d0202;
+// Words 0..31 are reserved for eboot. No flash wear from boot counting.
+constexpr uint32_t RTC_WORD = 64;
 
-// Protect an isolated settings export. Full flash contains this device's key.
-struct Stored {
+static bool mark(BootRecord record) {
+    return ESP.rtcUserMemoryWrite(RTC_WORD, reinterpret_cast<uint32_t*>(&record), sizeof(record));
+}
+
+static bool localTimeServer(const char *addr) {
+    IPAddress ip;
+    return ip.fromString(addr) && ip.toString() == addr && localIp(ip[0], ip[1]);
+}
+
+// Two independently erased records in the gap after LittleFS and the
+// EEPROM sector. A power loss during a save leaves the active sector intact.
+struct alignas(4) Stored {
     uint8_t salt[16], nonce[12], tag[16];
     uint8_t ciphertext[sizeof(Settings)];
 };
+static_assert(sizeof(Stored) <= 4096 && sizeof(Stored) % 4 == 0, "flash record");
 
-static bool restore() {
-    Stored data;
-    EEPROM.get(0, data);
+static bool load(uint32_t address, Settings &out) {
+    Stored data{};
+    if (!ESP.flashRead(address, reinterpret_cast<uint32_t*>(&data), sizeof(data))) return false;
     uint8_t key[32];
     memcpy_P(key, identity::SETTINGS_KEY, sizeof(key));
     if (!experimental::crypto::ChaCha20Poly1305::decrypt(
             data.ciphertext, sizeof(data.ciphertext), key, data.salt, sizeof(data.salt),
             data.nonce, data.tag)) return false;
-    memcpy(&settings, data.ciphertext, sizeof(settings));
-    return settings.magic == MAGIC;
+    memcpy(&out, data.ciphertext, sizeof(out));
+    return out.magic == MAGIC && out.generation && out.ssid[0] && !out.ssid[32] &&
+           !out.password[63] && strlen(out.password) >= 8 && !out.ntp[15] &&
+           (!out.ntp[0] || localTimeServer(out.ntp)) &&
+           out.offsetMinutes >= -720 && out.offsetMinutes <= 840;
+}
+
+static void restore() {
+    Settings copy{};
+    for (auto address : {RECORD_A, RECORD_B}) {
+        if (load(address, copy) && copy.generation > settings.generation) {
+            activeRecord = address;
+            settings = copy;
+        }
+    }
 }
 
 static bool save(Settings record) {
+    if (!flashOK() || settings.generation == UINT32_MAX) return false;
+    const uint32_t address = activeRecord == RECORD_A ? RECORD_B : RECORD_A;
     record.magic = MAGIC;
+    record.generation = settings.generation + 1;
     Stored data{};
     ESP.random(data.salt, sizeof(data.salt));
     memcpy(data.ciphertext, &record, sizeof(record));
@@ -46,29 +78,42 @@ static bool save(Settings record) {
     experimental::crypto::ChaCha20Poly1305::encrypt(
         data.ciphertext, sizeof(data.ciphertext), key, data.salt, sizeof(data.salt),
         data.nonce, data.tag);
-    EEPROM.put(0, data);
-    if (!EEPROM.commit()) return false;
-    settings = record;
+    Settings verified{};
+    if (!ESP.flashEraseSector(address / 4096) ||
+        !ESP.flashWrite(address, reinterpret_cast<uint32_t*>(&data), sizeof(data)) ||
+        !load(address, verified) || memcmp(&record, &verified, sizeof(record))) return false;
+    settings = verified;
+    activeRecord = address;
     return true;
 }
 
 bool requestSetup() {
-    Settings next = settings;
-    next.setupRequested = true;
-    return save(next);
+    setupOnRestart = true;
+    return true;
 }
 
 bool setupExpired() {
-    return pairing && elapsed(millis(), opened, SETUP_MS);
+    return (pairing || rescue) && elapsed(millis(), opened, SETUP_MS);
 }
 
-static bool localTimeServer(const char *addr) {
-    IPAddress ip;
-    return ip.fromString(addr) && ip.toString() == addr && localIp(ip[0], ip[1]);
+void health(JsonDocument &out) {
+    out["version"] = VERSION;
+    out["release"] = CUBE_RELEASE;
+    out["uptime_s"] = uint32_t(micros64() / 1000000ULL);
+    out["reset_reason"] = ESP.getResetReason();
+    out["free_heap"] = ESP.getFreeHeap();
+    out["largest_free_block"] = ESP.getMaxFreeBlockSize();
+    out["flash_bytes"] = ESP.getFlashChipRealSize();
+    out["ota_bytes"] = ESP.getFreeSketchSpace();
+    out["rescue"] = rescue;
+    out["boot_failures"] = bootFailures;
+    out["boot_confirmed"] = confirmed;
+    out["wifi_rollback"] = rolledBack;
+    out["storage"] = mounted;
 }
 
 int configure(JsonDocument &doc) {
-    if (!pairing) return 403;
+    if (!pairing || rescue || pending) return 403;
     const char *ssid = doc["ssid"];
     const char *pass = doc["password"];
     if (!ssid || !pass || !*ssid || strlen(ssid) > 32 || strlen(pass) < 8 ||
@@ -79,125 +124,153 @@ int configure(JsonDocument &doc) {
     strlcpy(next.password, pass, sizeof(next.password));
     if (!doc["ntp"].isNull()) {
         const char *addr = doc["ntp"];
-        if (!addr || !localTimeServer(addr)) return 400;
+        if (!addr || strlen(addr) != doc["ntp"].as<JsonString>().size() ||
+            !localTimeServer(addr)) return 400;
         strlcpy(next.ntp, addr, sizeof(next.ntp));
     }
     if (!doc["offset"].isNull() && !doc["offset"].is<int>()) return 400;
     int offset = doc["offset"] | 0;
     if (offset < -720 || offset > 840) return 400;
     next.offsetMinutes = offset;
-    // A new credential stays provisional until the first successful association.
-    if (!save(next)) return 500;
-    restarting = true;
-    return 200;
+    candidate = next;
+    pending = true;  // Flush the HTTPS acknowledgment before switching radios.
+    return 202;
 }
 
-static void openSetup() {
-    pairing = true;
+static void closeAP() {
+    stopServer();
+    WiFi.softAPdisconnect(true);
+    WiFi.mode(WIFI_OFF);
+    pairing = false;
+}
+
+static void join(const Settings &target) {
+    online = false;
+    stopServer();
+    WiFi.mode(WIFI_STA);
+    WiFi.disconnect();
+    WiFi.setAutoReconnect(true);
+    WiFi.begin(target.ssid, target.password);
+    stationSince = millis();
+    banner(rolledBack ? "Restoring Wi-Fi" : "Joining Wi-Fi", VERSION);
+}
+
+static void openAP() {
+    pairing = !rescue;
     opened = millis();
-    WiFi.mode(WIFI_AP);
-    const String name = "Cube-" + String(ESP.getChipId(), HEX);
-    static constexpr char SYMBOLS[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-    char password[17]{};
-    for (size_t i = 0; i < 16; ++i) password[i] = SYMBOLS[ESP.random() & 31];
-    if (!WiFi.softAP(name.c_str(), password, 1, false, 1)) {
-        WiFi.mode(WIFI_OFF);
+    bool ok = WiFi.mode(WIFI_AP);
+    const String name = String(rescue ? "Cube-Rescue-" : "Cube-") + String(ESP.getChipId(), HEX);
+    char password[33]{};
+    if (rescue) {
+        static_assert(sizeof(identity::RECOVERY) == sizeof(password), "recovery password");
+        memcpy_P(password, identity::RECOVERY, sizeof(password));
+    } else {
+        char temporary[17];
+        randomPassword(temporary);
+        strlcpy(password, temporary, sizeof(password));
+    }
+    if (!ok || !WiFi.softAP(name.c_str(), password, 1, false, 1) || !startServer()) {
+        closeAP();
         expired = true;
-        banner("Setup failed", "Restart cube");
+        if (!rescue) banner("Setup failed", "Restart cube");
         return;
     }
-    banner(name, password, "192.168.4.1   5 min");
-    startServer();
+    if (!rescue) banner(name, password, "192.168.4.1   5 min");
 }
 
 static void boot() {
     WiFi.persistent(false);
-    WiFi.mode(WIFI_STA);
-    WiFi.disconnect();
-    DisplayManager::begin();
-    // Never auto-format a factory or damaged filesystem. Only the owner can opt in.
-    LittleFS.setConfig(LittleFSConfig(false));
-    mounted = LittleFS.begin();
-    EEPROM.begin(sizeof(Stored));
-    if (!restore() ||
-        settings.ssid[32] || settings.password[63] || settings.ntp[15] ||
-        (settings.ntp[0] && !localTimeServer(settings.ntp))) {
-        settings = Settings{};
-    }
-    if (settings.setupRequested || !settings.ssid[0]) {
-        if (settings.setupRequested) {
-            Settings next = settings;
-            next.setupRequested = false;
-            if (!save(next)) {
-                expired = true;
-                banner("Storage error", "Use serial");
-                return;
-            }
-        }
-        openSetup();
+    if (!flashOK()) {
+        blocked = true;
+        WiFi.mode(WIFI_OFF);
+        Serial.println(F("Flash size, mode or layout mismatch. Application writes disabled."));
         return;
     }
-    banner("Joining Wi-Fi", VERSION);
-    WiFi.mode(WIFI_STA);
-    WiFi.setAutoReconnect(true);
-    WiFi.begin(settings.ssid, settings.password);
-    stationSince = millis();
+    BootRecord record{};
+    if (!ESP.rtcUserMemoryRead(RTC_WORD, reinterpret_cast<uint32_t*>(&record), sizeof(record)))
+        record = checkpoint(MAX_FAILURES);
+    const BootPath path = enterBoot(record);
+    bootFailures = path == BootPath::Rescue ? MAX_FAILURES : record.attempts - 1;
+    if (path == BootPath::Rescue || !mark(record)) {
+        rescue = true;
+        openAP();
+        return;
+    }
+    DisplayManager::begin();
+    LittleFS.setConfig(LittleFSConfig(false));
+    mounted = LittleFS.begin();
+    restore();
+    if (path == BootPath::Setup || !activeRecord) openAP();
+    else join(settings);
+}
+
+static void rollback() {
+    trial = false;
+    candidate = Settings{};
+    rolledBack = true;
+    if (activeRecord) join(settings);
+    else {
+        WiFi.disconnect(true);
+        openAP();
+    }
 }
 
 static void network() {
     if (expired) return;
-    if (pairing) {
+    if (pairing || rescue) {
         if (setupExpired()) {
-            stopServer();
-            WiFi.softAPdisconnect(true);
-            WiFi.mode(WIFI_OFF);
-            expired = true;
-            banner("Setup closed", "Restart cube");
+            closeAP();
+            if (!rescue && activeRecord) join(settings);
+            else {
+                expired = true;
+                if (!rescue) banner("Setup closed", "Restart cube");
+            }
         }
         return;
     }
-    if (WiFi.status() == WL_CONNECTED) {
-        if (online) return;
-        if (!settings.paired) {
-            Settings next = settings;
-            next.paired = true;
-            if (!save(next)) {
-                WiFi.mode(WIFI_OFF);
-                expired = true;
-                banner("Storage error", "Use serial");
-                return;
-            }
+    const bool connected = WiFi.status() == WL_CONNECTED && WiFi.localIP().isSet();
+    const uint32_t duration = millis() - stationSince;
+    if (trial) {
+        const Trial action = trialAction(connected && WiFi.SSID() == candidate.ssid,
+                                         activeRecord != 0, duration);
+        if (action == Trial::Wait) return;
+        if (action != Trial::Commit || !startServer() || !save(candidate)) {
+            stopServer();
+            rollback();
+            return;
         }
-        online = true;
-        startServer();
-        if (settings.ntp[0]) configTime(0, 0, settings.ntp);
-        // Preserve any active scene when reconnecting.
-        static bool first = true;
-        if (first) banner("Cube ready", WiFi.localIP().toString(), VERSION);
-        first = false;
-    } else {
+        trial = false;
+        candidate = Settings{};
+    } else if (!connected) {
         if (online) {
             online = false;
             stationSince = millis();
             stopServer();
-        }
-        if (!elapsed(millis(), stationSince, 30000)) return;
-        if (!settings.paired) {
-            WiFi.disconnect(true);
-            openSetup();
-        } else {
-            // Normal outages never start setup. Keep rendering the current scene.
+        } else if (duration >= TRIAL_MS) {
             WiFi.reconnect();
             stationSince = millis();
         }
+        return;
+    } else if (online) {
+        return;
+    } else if (!startServer()) {
+        // A failed listener must not count as a successful boot.
+        delay(2000);
+        ESP.restart();
+        return;
     }
+    online = true;
+    if (settings.ntp[0]) configTime(0, 0, settings.ntp);
+    static bool first = true;
+    if (first) banner("Cube ready", WiFi.localIP().toString(), VERSION);
+    first = false;
 }
 
 static void poll() {
-    // UART access requires physical possession. Do not expose this via the API.
+    if (blocked) { delay(100); return; }
     static constexpr char trigger[] = "PAIR-CUBE\n";
     static size_t pos = 0;
-    if (Serial.available()) {
+    if (!rescue && Serial.available()) {
         pos = Serial.read() == trigger[pos] ? pos+1 : 0;
         if (pos == sizeof(trigger)-1) {
             pos = 0;
@@ -205,13 +278,25 @@ static void poll() {
         }
     }
     network();
-    if (!expired && (online || pairing) && !restarting) serve();
+    if (!expired && (online || pairing || rescue) && !restarting) serve();
     if (restarting) {
+        mark(checkpoint(0, setupOnRestart));
         delay(300);
         ESP.restart();
         return;
     }
-    refreshDisplay();
+    if (pending) {
+        pending = false;
+        delay(250);
+        closeAP();
+        trial = true;
+        join(candidate);
+    }
+    if (!rescue) {
+        refreshDisplay();
+        if (!confirmed && !expired && !trial && millis() >= CONFIRM_MS)
+            confirmed = mark(checkpoint());
+    }
     delay(1);
 }
 } // namespace cube

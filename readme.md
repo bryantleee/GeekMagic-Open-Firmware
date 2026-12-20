@@ -1,4 +1,4 @@
-# GeekMagic HelloCubic-Lite · 2.0.0-local.1
+# GeekMagic HelloCubic-Lite · 2.0.0-local.2
 
 Local display firmware for the 25 mm glass cube with a 4 MB ESP8266 and a 240 × 240 ST7789 panel. This fork retains the display and GIF drivers from [Times-Z](https://github.com/Times-Z/GeekMagic-Open-Firmware) and provides an HTTPS API and a Python controller. Home Assistant is optional.
 
@@ -12,36 +12,46 @@ Use Python 3.12, OpenSSL 3 or later, PlatformIO Core 6.2.0 and a C++17 compiler.
 umask 077
 python3.12 -m venv .cube-venv
 . .cube-venv/bin/activate
-python -m pip install platformio==6.2.0
+python -m pip install platformio==6.2.0 cryptography
 python scripts/identity.py init
 pio run
-python scripts/verify_build.py
+python scripts/preflight.py
 ```
 
 Run `init` only once per cube. It refuses to overwrite a profile. The default is `~/.config/geekmagic-cube/hello-01`. To build for another unit, set `CUBE_PROFILE` to a different absolute directory outside this checkout, initialize it and perform a clean build. Keep an encrypted backup of the complete profile. Losing the admin token or update key may require serial recovery.
 
-**Keep all binaries private.** They include this device's TLS and settings keys. The signing private key and both plain bearer tokens stay on the build host. The profile contains them. Keep the profile, flash backups and `.pio` directory out of shared storage. The inherited Actions workflow is incompatible with personalized builds. The build refuses to use a personal profile in CI. The [inactive example](ci/secure-build.example.yml) shows how to test with ephemeral credentials and publish no binaries. Never install a CI build.
+The new profile includes a separate WPA2 password in `recovery.txt`. For a local.1 profile that has never had a recovery password, run `python scripts/identity.py add-recovery` once. Preserve the original file across builds. Install Python dependencies while online. Only the one-time wireless transfer and its host tests need the Python cryptography package.
+
+**Keep the build directory private.** Only `wireless-installer.bin` is suitable for the factory web updater. The other images include device TLS, settings and recovery secrets. The signing private key and plain bearer tokens stay on the build host. Exclude the profile, flash backups and `.pio` directory from shared storage. The [inactive CI example](ci/secure-build.example.yml) uses ephemeral credentials and publishes no binaries. Never install a CI build.
 
 ## First installation
 
-1. Make a verified full flash backup over [3.3 V UART](https://docs.espressif.com/projects/esptool/en/latest/esp8266/esptool/serial-connection.html) when possible. Protect it like a password. Wireless replacement may make returning to the vendor firmware difficult. The first install changes application storage and will eventually replace the settings sector. Keep power stable.
-2. For a compatible factory build, join the cube's own setup Wi-Fi on a trusted computer. Leave the factory Wi-Fi credentials blank. The [upstream project documents a browser updater](https://github.com/Times-Z/GeekMagic-Open-Firmware#ota-flashing), typically at `http://192.168.4.1/update` on the factory network. Its initial HTTP hop lacks confidentiality and publisher verification. Prefer a wired initial install for stronger assurance. Only use the wireless path in a controlled setting. Do not continue if the model, address or updater differs unexpectedly.
-3. Select **`build/first-install.bin`** from the private profile. The optional `.bin.gz` copy is for a factory updater explicitly known to support compressed ESP8266 images. Acceptance and free OTA space vary. Do not use a signed update as the initial image. Do not upload a second filesystem image.
-4. The cube displays a temporary `Cube-…` SSID and a random 16-character WPA2 password, valid for up to five minutes. Join that network. Run the following with the profile used for this unit. Enter the **IoT network** credentials at the prompts.
+**Verify the hardware first.** Confirm HelloCubic-Lite, ESP8266, 4 MiB flash, DIO 40 MHz and the expected display. Keep power stable through every reboot. Both images check flash size, mode, speed and linker boundaries before application storage or OTA writes. These checks run only after first boot and cannot protect an incompatible factory flash. Neither image validates the physical display wiring.
+
+1. Prefer reading the entire chip twice over [3.3 V UART](https://docs.espressif.com/projects/esptool/en/latest/esp8266/esptool/serial-connection.html) with [esptool](https://docs.espressif.com/projects/esptool/en/latest/esp8266/esptool/basic-commands.html#read-flash-contents-read-flash). Compare the dumps byte for byte, store them privately, and run `python scripts/preflight.py --reference /path/to/your-backup.bin`. The default reference is the upstream 7.0.17 example. An identical boot block alone cannot confirm the board or free factory OTA space.
+2. **Preferred wired route.** With a verified backup and compatible serial bootloader, write only the private profile's `build/serial-only.bin` at offset 0. Follow the board's normal boot procedure after flashing. Skip to pairing. This avoids trusting the factory network.
+3. **Optional wireless route.** Work in a controlled location with the factory cube isolated from your home network. The [factory web updater documented upstream](https://github.com/Times-Z/GeekMagic-Open-Firmware#ota-flashing) typically uses `http://192.168.4.1/update`. Send only **`build/wireless-installer.bin`**. It contains the signing public key and no per-device secrets. Stop if the model, address, available space or updater is unexpected. Never force a compressed image or upload a filesystem. Factory HTTP cannot authenticate the first image. An active replacement or a compromised factory device could still capture subsequent secrets.
+4. Wait for `Cube-Install-…`. Join using its displayed Wi-Fi password. Run `python scripts/cube.py install` from this checkout. At the hidden prompt enter **both rows of the install key** in order, 32 hex digits total. Never enter that key into a browser. The controller sends only the signed application over a separate encrypted connection to 192.168.4.1 port 8080. The device authenticates each AES-GCM record before staging it and checks the owner's RSA signature before activation. This step permits one connection within five minutes. After a failure or timeout check the screen and restart the installer to obtain a fresh key. An acknowledgment alone does not establish a successful boot. Leave power connected.
+
+### Pairing
+
+After either route boots the application, join the temporary `Cube-…` network with the new random 16-character password displayed on the cube. This setup window lasts up to five minutes. Run the following and enter the isolated IoT network credentials at the prompts.
 
 ```sh
-python3 scripts/cube.py --host 192.168.4.1 pair
+python scripts/cube.py --host 192.168.4.1 pair
 ```
 
-For the optional clock, add `--ntp 192.168.10.1 --offset -300` to the pair command, using your own private time server and UTC offset in minutes. The offset is fixed and does not follow daylight saving changes. With no server set, the application never starts a time client.
+For a local clock, add `--ntp 192.168.10.1 --offset -300` with your own private time server and UTC offset in minutes. The offset is fixed. Without a server the application never starts a time client.
 
-5. A successful configuration restarts the device. If the new credentials have never worked, it can reopen a protected setup window after 30 seconds. An expired first setup window requires a power cycle. Once associated, ordinary Wi-Fi failures cause a station retry and keep the current display. The device does not open a fallback hotspot on those failures.
-6. Reconnect your computer to a network allowed to reach the cube. Set `CUBE_HOST` to the IP shown on the display. Reserve its address on the router.
+A queued response starts a 30-second RAM-only trial. The cube checks the requested SSID, IP assignment and HTTPS listener before saving. It alternates encrypted records between the EEPROM sector and the spare sector immediately below it, verifying each write. A failed trial returns to saved settings, or opens a fresh protected setup window on an unpaired device. Ordinary outages retry the existing network. A successful trial cannot confirm that your router allows controller access.
+
+Reconnect your computer to a network permitted to reach the address on the cube. Reserve the address on your router and check `health` after a minute.
 
 ## Daily use
 
 ```sh
 export CUBE_HOST=192.168.10.42
+python3 scripts/cube.py health
 python3 scripts/cube.py state
 python3 scripts/cube.py text "READY" --size 5 --color '#86efac'
 python3 scripts/cube.py screen examples/status.json
@@ -58,11 +68,13 @@ If `state` returns `"storage": false`, text and screen rendering still work. The
 
 ## Updates and recovery
 
-With the original profile active, rebuild with `pio run`, verify with `python scripts/verify_build.py`, then use `python3 scripts/cube.py update` for an intentional update. It sends only `build/update.signed.bin`. OTA requires the admin credential and a valid ESP8266 Arduino Core signature from the device's RSA signing key. There is no unsigned fallback, filesystem updater, version downgrade prevention or automatic rollback. A failed boot can still require a wired restore.
+Increase `CUBE_RELEASE` in [Safety.h](include/cube/Safety.h) for each new release. Use the original profile, run `pio run` and `python scripts/preflight.py`, then `python scripts/cube.py update` for an intentional update. The application accepts **only strictly newer** releases, including in rescue. For a repair based on known-good source, retain the safeguards and sign it with a higher release. The first-install bootstrap permits the matching release too.
 
-- To change networks while connected, use `python3 scripts/cube.py setup`, join the displayed temporary network and repeat pairing. Specify `--host 192.168.4.1` explicitly while on the temporary network.
-- With the old router gone, recreate its SSID and credentials on an isolated access point or send `PAIR-CUBE` followed by LF on the cube's 115200-baud internal 3.3 V UART. Physical serial access requests setup. The admin credential is still required. A valid setup window also accepts a signed OTA update.
-- A missing, invalid or undecryptable settings record starts protected provisioning. There is no boot-loop admin server. Full physical flash access can disclose keys or replace the running program. Keep the network isolated even with encrypted settings.
+The package starts with a signed 16-byte prefix containing the target, release and length. The updater stages only the application and signature trailer. It verifies the prefix together with the application read back from flash. The new format is incompatible with local.1. Check the version and `boot_confirmed` through `health` after reboot. There is no automatic image rollback or hardware protection against physical reflashing.
+
+- To change networks while connected, use `python scripts/cube.py setup`, join the temporary network and repeat pairing. If the previous network disappeared, recreate its SSID on an isolated access point or send `PAIR-CUBE` followed by LF over the 115200-baud internal 3.3 V UART. The admin credential is still required.
+- After three consecutive boots that reset before the 60-second checkpoint, the next warm boot starts `Cube-Rescue-…` **before** the display, filesystem or settings. A blank display is expected. Join with the password from the original profile's `recovery.txt`. For five minutes only authenticated health checks and newer signed firmware are available. Use `python scripts/cube.py --host 192.168.4.1 health` and, once a higher release is ready, `python scripts/cube.py --host 192.168.4.1 update`. After expiry the radio shuts off.
+- Boot counters use [RTC user memory](https://arduino-esp8266.readthedocs.io/en/3.1.2/libraries.html) outside the OTA command area. Power loss may clear the count. Clean requested reboots reset it. A crash before application entry, an incompatible flash, damaged bootloader, unusable TLS or a failed rescue can still require wired restoration. Physical flash access can reveal keys. Keep the network isolated.
 
 ## Integration and source layout
 
@@ -70,7 +82,7 @@ With the original profile active, rebuild with `pio run`, verify with `python sc
 
 Allow the controller to initiate TCP 443 to the cube. Allow DHCP, replies and optionally UDP 123 to the configured private time server. Block other outbound connections and internet access. A display client needs only the matching `display.json` and `cube.crt` in a private profile directory. Keep administrator and signing credentials off the automation server.
 
-The only PlatformIO target selects `src/cube/` and `src/display/`. Legacy v1 sources, UI, scripts, sample settings, mock server and backups are retained for reference and excluded from the firmware. Do not run old upload, release or filesystem scripts. The new build needs no `data/config.json`. GPL-3.0-or-later.
+PlatformIO builds both the application and an installer that shares only the display driver and update support. Legacy v1 sources, UI, scripts, sample settings, mock server and backups are retained for reference and excluded from the firmware. Do not run old upload, release or filesystem scripts. The new build needs no `data/config.json`. GPL-3.0-or-later.
 
 ### Offline verification
 
@@ -78,7 +90,9 @@ The only PlatformIO target selects `src/cube/` and `src/display/`. Legacy v1 sou
 c++ -std=c++17 -Wall -Wextra -Werror -Iinclude test/policy.cpp -o .pio/test-policy
 .pio/test-policy
 python3 test/test_controller.py -v
-python3 scripts/verify_build.py
+python3 scripts/preflight.py
 ```
+
+For a cross-language transfer test, compile `test/installer.cpp` with `-Iinclude` and the host BearSSL library, then set `CUBE_TEST_READER` to that executable when running the Python tests. The reader consumes only synthetic test data.
 
 Before unattended use, exercise setup timeout, successful pairing, an outage and reconnect, the media decoder, the clock with WAN blocked, and a signed update with a known recovery path. Check router logs and free heap on the real board. Host tests do not establish hardware compatibility.

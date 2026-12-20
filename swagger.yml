@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: HelloCubic local display
-  version: 2.0.0-local.1
+  version: 2.0.0-local.2
 servers:
 - url: https://{cube}
   variables:
@@ -16,6 +16,34 @@ components:
 security:
 - bearerAuth: []
 paths:
+  /api/v1/health:
+    get:
+      operationId: Health
+      x-minimum-role: Admin
+      x-mode: normal-and-rescue
+      responses:
+        '200':
+          description: Runtime and recovery status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  version: {type: string}
+                  release: {type: integer}
+                  uptime_s: {type: integer}
+                  reset_reason: {type: string}
+                  free_heap: {type: integer}
+                  largest_free_block: {type: integer}
+                  flash_bytes: {type: integer}
+                  ota_bytes: {type: integer}
+                  rescue: {type: boolean}
+                  boot_failures: {type: integer}
+                  boot_confirmed: {type: boolean}
+                  wifi_rollback: {type: boolean}
+                  storage: {type: boolean}
+        default:
+          description: Error. See API.md.
   /api/v1/display/state:
     get:
       operationId: State
@@ -328,8 +356,8 @@ paths:
               - ssid
               - password
       responses:
-        '200':
-          description: OK
+        '202':
+          description: Wi-Fi trial queued. Confirm association separately.
           content:
             application/json:
               schema:
@@ -340,7 +368,8 @@ paths:
     post:
       operationId: Update
       x-minimum-role: Admin
-      x-mode: both
+      x-mode: normal-setup-rescue
+      description: Signed release package. Only newer releases are accepted.
       requestBody:
         required: true
         content:

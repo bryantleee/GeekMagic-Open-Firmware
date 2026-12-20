@@ -3,7 +3,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest import TestCase, main
 from unittest.mock import patch
-import gzip
+import subprocess
 import json
 import os
 import ssl
@@ -15,6 +15,7 @@ import threading
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import cube
 import identity
+import verify_build
 
 
 class Sink(BaseHTTPRequestHandler):
@@ -82,17 +83,59 @@ class ControllerTests(TestCase):
         header = (self.p/"test.h").read_text()
         for role in ("admin", "display"):
             self.assertNotIn(json.loads((self.p/(role+".json")).read_text())["token"], header)
-        payload = b"\xe9" + os.urandom(8192)
+        identity.header(self.p, self.p/"installer.h", "installer")
+        self.assertIn("SIGNER", (self.p/"installer.h").read_text())
+        for name in ("TLS_", "SETTINGS_KEY", "RECOVERY", "ADMIN_HASH", "DISPLAY_HASH"):
+            self.assertNotIn(name, (self.p/"installer.h").read_text())
+        payload = b"\xe9\x03\x02\x40" + os.urandom(8192)
+        (self.p / "image.bin").write_bytes(payload)
+        with self.assertRaises(SystemExit):
+            identity.package(self.p, self.p / "image.bin")
+        payload += f"2.0.0-local.{identity.release_number()}\0".encode()
         (self.p / "image.bin").write_bytes(payload)
         identity.package(self.p, self.p / "image.bin")
         build = self.p / "build"
-        self.assertEqual(payload, gzip.decompress((build / "first-install.bin.gz").read_bytes()))
+        self.assertEqual(payload, (build / "serial-only.bin").read_bytes())
         signed = (build / "update.signed.bin").read_bytes()
         self.assertEqual(struct.unpack("<I", signed[-4:])[0], 256)
-        self.assertEqual(signed[:-260], payload)
+        self.assertEqual(verify_build.verify_package(self.p, signed), payload)
+        with self.assertRaises(SystemExit):
+            verify_build.verify_package(self.p, signed[16:])
+        with self.assertRaises(SystemExit):
+            verify_build.verify_package(self.p, signed[:-1])
+        with self.assertRaisesRegex(SystemExit, "signature"):
+            verify_build.verify_package(self.p, signed[:30]+bytes([signed[30]^1])+signed[31:])
         (self.p / "sig").write_bytes(signed[-260:-4])
         (self.p / "pub").write_bytes(identity.openssl("pkey", "-in", self.p / "update.key", "-pubout"))
-        identity.openssl("dgst", "-sha256", "-verify", self.p/"pub", "-signature", self.p/"sig", data=payload)
+        identity.openssl("dgst", "-sha256", "-verify", self.p/"pub", "-signature", self.p/"sig", data=signed[:-260])
+        altered = bytearray(signed[:-260])
+        altered[8] ^= 1
+        with self.assertRaises(subprocess.CalledProcessError):
+            identity.openssl("dgst", "-sha256", "-verify", self.p/"pub", "-signature", self.p/"sig", data=altered)
+
+    def test_encrypted_installer(self):
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        from cryptography.exceptions import InvalidTag
+        payload, key = os.urandom(6207), os.urandom(16)
+        header, *blocks = cube.encrypted_records(payload, key)
+        magic, length, transfer = struct.unpack("<8sI8s", header)
+        self.assertEqual((magic, length), (b"CUBEGCM2", len(payload)))
+        self.assertNotEqual(header, next(cube.encrypted_records(payload, key)))
+        cipher = AESGCM(key)
+        self.assertEqual(b"".join(cipher.decrypt(transfer+struct.pack("<I", i), b, header)
+                                  for i, b in enumerate(blocks)), payload)
+        with self.assertRaises(InvalidTag):
+            cipher.decrypt(transfer + bytes(4), blocks[1], header)
+        with self.assertRaises(InvalidTag):
+            cipher.decrypt(transfer + bytes(4), blocks[0], header + b"x")
+        if os.environ.get("CUBE_TEST_READER"):
+            wire = key + header + b"".join(blocks)
+            for input_data in (wire, wire[:-1], wire[:-1] + bytes([wire[-1]^1]),
+                               bytes(16)+wire[16:], wire[:36]+wire[1076:2116]+wire[36:1076]+wire[2116:]):
+                result = subprocess.run([os.environ["CUBE_TEST_READER"]], input=input_data, capture_output=True)
+                self.assertEqual(result.returncode == 0, input_data == wire)
+                if input_data == wire:
+                    self.assertEqual(result.stdout, payload)
 
 
 if __name__ == "__main__":
