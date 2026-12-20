@@ -22,6 +22,10 @@ bool publicTime=false;
 int tlsError=0;
 char observed[6]{};
 int lastIcon=-1;
+uint32_t frameTime=0, framesDrawn=0;
+unsigned phase=0;
+uint16_t artBackground=0;
+bool animating=false;
 constexpr char path[]="/applet";
 constexpr char temp[]="/applet.new";
 constexpr char host[]="api.open-meteo.com";
@@ -60,19 +64,49 @@ void schedule(const char *phase, uint32_t ms) {
 void activate(const WeatherLayout &next, uint32_t delayMs) {
     cancelStartup();
     plan=next;
+    animating=false;
+    framesDrawn=0;
     updates=0;
     tlsError=0;
     schedule("queued",delayMs);
 }
 
-void drawIcon(Icon icon, int y) {
-    const auto index=static_cast<unsigned>(icon);
+void drawIcon(unsigned frame) {
+    const unsigned index=unsigned(lastIcon)*(artFrames+1)+frame;
     const auto end=pgm_read_word(artOffsets+index+1);
-    for (unsigned i=pgm_read_word(artOffsets+index); i<end; i+=4) {
-        const auto *r=artRuns+i;
-        DisplayManager::getGfx()->fillRect(48+3*pgm_read_byte(r),y+3*pgm_read_byte(r+1),
-            3*pgm_read_byte(r+2),3,pgm_read_word(artPalette+pgm_read_byte(r+3)));
+    for (unsigned i=pgm_read_word(artOffsets+index); i<end; ++i) {
+        const auto *r=artRuns+4*i;
+        const unsigned ink=pgm_read_byte(r+3);
+        DisplayManager::getGfx()->fillRect(48+3*pgm_read_byte(r),plan.art+3*pgm_read_byte(r+1),
+            3*pgm_read_byte(r+2),3,ink ? pgm_read_word(artPalette+ink) : artBackground);
     }
+    ++framesDrawn;
+}
+
+void startIcon(Icon icon) {
+    lastIcon=plan.art>=0 ? int(icon) : -1;
+    animating=lastIcon>=0;
+    if (!animating) return;
+    // A legacy custom layout can place text in the sprite band. Preserve
+    // its static rendering instead of erasing letters as the icon moves.
+    for (unsigned i=0; i<plan.count; ++i) {
+        const auto &row=plan.rows[i];
+        if (row.y<plan.art+102 && row.y+8*row.size>plan.art) animating=false;
+    }
+    artBackground=uint16_t(color(plan.bg));
+    phase=0;
+    drawIcon(0);
+    frameTime=millis();
+}
+
+void stepIcon() {
+    const uint32_t now=millis();
+    if (!animating || !elapsed(now,frameTime,artFrameMs)) return;
+    // Deltas depend on the last displayed frame. Continue one frame at a
+    // time after a blocking TLS request without skipping or replay bursts.
+    frameTime=now;
+    phase=phase%artFrames+1;
+    drawIcon(phase);
 }
 
 constexpr size_t capacity=1536;
@@ -126,8 +160,7 @@ bool paint(char *data, size_t bytes) {
     }
     JsonDocument scene;
     if (!values.scene(plan,scene) || render(Op::Screen,scene)!=200) return false;
-    if (plan.art>=0) drawIcon(values.icon,plan.art);
-    lastIcon=plan.art>=0 ? int(values.icon) : -1;
+    startIcon(values.icon);
     strlcpy(observed,values.fields[5],sizeof(observed));
     return true;
 }
@@ -157,6 +190,7 @@ bool disableApplet() {
         publicTime=false;
     }
     plan=WeatherLayout{};
+    animating=false;
     updates=0;
     tlsError=0;
     schedule("off",0);
@@ -175,8 +209,13 @@ int configureApplet(JsonDocument &doc) {
     return 202;
 }
 
-void tickApplet() {
-    if (!plan.id[0] || !elapsed(millis(),since,waitMs)) return;
+void tickApplet(bool online) {
+    if (!plan.id[0]) return;
+    if (!online || !elapsed(millis(),since,waitMs)) {
+        stepIcon();
+        return;
+    }
+    animating=false;
     if (!settings.ntp[0] && !publicTime) {
         configTime(0,0,"time.cloudflare.com");
         publicTime=true;
@@ -202,12 +241,15 @@ void tickApplet() {
 
 void appletState(JsonDocument &out) {
     out["providers"].to<JsonArray>().add("open-meteo");
+    out["weather_animation"]=true;
     if (!plan.id[0]) return;
     auto a=out["applet"].to<JsonObject>();
     a["id"]=plan.id;
     a["provider"]="open-meteo";
     a["status"]=status;
     a["updates"]=updates;
+    a["animating"]=animating;
+    a["frames"]=framesDrawn;
     if (updates) {
         a["observed"]=observed;
         a["icon"]=lastIcon;

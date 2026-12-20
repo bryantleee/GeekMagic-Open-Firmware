@@ -1,4 +1,4 @@
-# GeekMagic HelloCubic-Lite · 2.0.0-local.5
+# GeekMagic HelloCubic-Lite · 2.0.0-local.6
 
 Local display firmware for the 25 mm glass cube with a 4 MB ESP8266 and a 240 × 240 ST7789 panel. This fork retains the display and GIF drivers from [Times-Z](https://github.com/Times-Z/GeekMagic-Open-Firmware) and provides an HTTPS API and a Python controller. Home Assistant is optional.
 
@@ -91,6 +91,8 @@ The package starts with a signed 16-byte prefix containing the target, release a
 Allow the controller to initiate TCP 443 to the cube. Allow DHCP, replies and optionally UDP 123 to the configured private time server. Keep outbound internet access blocked for local-only use. A display client needs only the matching `display.json` and `cube.crt` in a private profile directory. Keep administrator and signing credentials off the automation server.
 
 ### Optional autonomous weather
+
+Release local.6 animates all nine weather icons on the display at up to ten frames per second. Existing saved layouts work without reconfiguration. The [art generator](scripts/weather_art.py) writes a starting image and a list of changed pixels for each step to firmware flash at build time. The display needs no GIF file or framebuffer. The animation continues offline while a forecast is displayed. HTTPS transactions can briefly pause it. Refreshes, stopping the applet and selecting other scenes control the animation locally.
 
 Release local.5 adds an admin-only [applet selection](API.md#autonomous-applets). A saved layout can refresh directly on the cube across restarts. The only supported internet provider is [Open-Meteo](https://open-meteo.com/en/docs). Enabling it requires DNS and TCP 443 to `api.open-meteo.com`. The provider sees the source IP and coordinates rounded to three decimals. City labels and device credentials stay local. When no private time server is configured, weather also uses UDP 123 to [time.cloudflare.com](https://developers.cloudflare.com/time-services/ntp/). NTP is unauthenticated. Prefer a trusted LAN time source. Without valid time, the applet waits. TLS 1.2 requires a valid chain to a bundled [ISRG root](https://letsencrypt.org/certificates/) and the forecast hostname. A change of issuing authority may require a signed update.
 

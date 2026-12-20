@@ -26,7 +26,7 @@ void banner(const String &title, const String &line, const String &detail = "");
 void refreshDisplay();
 void armStartup(uint32_t wait);
 void restoreApplet();
-void tickApplet();
+void tickApplet(bool online);
 void appletState(JsonDocument &out);
 int configureApplet(JsonDocument &doc);
 bool disableApplet();

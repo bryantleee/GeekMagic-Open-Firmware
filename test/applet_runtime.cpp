@@ -61,8 +61,13 @@ struct Disk {
 } LittleFS;
 namespace DisplayManager {
     struct Graphics {
-        void fillRect(int x,int y,int w,int h,uint16_t) {
+        int top=26;
+        uint16_t pixels[34][48]{};
+        void fillRect(int x,int y,int w,int h,uint16_t ink) {
             assert(x>=0 && y>=0 && x+w<=240 && y+h<=240);
+            assert(x>=48 && x+w<=192 && x%3==0 && w%3==0 && h==3);
+            assert(y>=top && y<top+102 && (y-top)%3==0);
+            for (int dx=0;dx<w;dx+=3) pixels[(y-top)/3][(x-48+dx)/3]=ink;
             ++blocks;
         }
     } graphics;
@@ -120,9 +125,9 @@ struct WiFiClientSecure {
 #include "../src/cube/Applet.cpp"
 #undef time
 
-int main() {
+int main(int argc, char **argv) {
     using namespace cube;
-    auto tick=[](uint32_t ms) { ticks+=ms; tickApplet(); };
+    auto tick=[](uint32_t ms) { ticks+=ms; tickApplet(true); };
     JsonDocument cfg;
     assert(!deserializeJson(cfg,R"({"id":"weather","provider":"open-meteo","city":"SECRET","lat":36.6,"lon":-121.89,"unit":"F","interval":900,"art":26,"background":"#071c32","rows":[["temp",5,132,"#ffffff"]]})"));
     restoreApplet();
@@ -134,7 +139,20 @@ int main() {
     synced=true;
     tick(2000);
     assert(fetches==1 && frames==1 && blocks);
-    tick(899999);
+    const unsigned first=blocks;
+    tick(99);
+    assert(blocks==first);
+    tick(1);
+    assert(blocks>first);
+    for (unsigned i=0;i<artFrames*2;++i) {
+        ticks+=artFrameMs;
+        tickApplet(false);
+    }
+    JsonDocument motion;
+    appletState(motion);
+    assert(motion["weather_animation"]==true && motion["applet"]["animating"]==true);
+    assert(motion["applet"]["frames"]==2+artFrames*2 && writes==1 && fetches==1);
+    tick(899999-100-artFrames*2*artFrameMs);
     assert(fetches==1);
     tick(1); // Crosses millis() rollover.
     assert(fetches==2 && frames==2 && writes==1);
@@ -143,9 +161,11 @@ int main() {
     JsonDocument out;
     appletState(out);
     assert(out["applet"]["status"]=="tls_error" && out["applet"]["updates"]==2);
+    assert(out["applet"]["animating"]==false);
+    const auto waitingBlocks=blocks;
     connectOK=true;
     tick(299999);
-    assert(fetches==3 && frames==2);
+    assert(fetches==3 && frames==2 && blocks==waitingBlocks);
     tick(1);
     assert(fetches==4 && frames==3 && writes==1);
     restoreApplet();
@@ -156,9 +176,10 @@ int main() {
     JsonDocument off;
     off["enabled"]=false;
     assert(configureApplet(off)==200);
+    const auto stoppedBlocks=blocks;
     restoreApplet();
     tick(900000);
-    assert(!ntp && fetches==5 && LittleFS.files.empty());
+    assert(!ntp && fetches==5 && LittleFS.files.empty() && blocks==stoppedBlocks);
     strcpy(settings.ntp,"192.168.1.2");
     cfg["id"]="second-layout";
     cfg["art"]=-1;
@@ -170,5 +191,28 @@ int main() {
     assert(!ntp && fetches==6 && blocks==oldBlocks);
     tick(1);
     assert(fetches==7 && writes==2);
-    puts("Autonomous fetch, retry, timer rollover, persistence, stop and second layout passed");
+    cfg["art"]=100;
+    DisplayManager::graphics.top=100;
+    assert(configureApplet(cfg)==202);
+    tick(1500);
+    JsonDocument overlap;
+    appletState(overlap);
+    assert(overlap["applet"]["animating"]==false);
+    if (argc==2) {
+        auto *output=fopen(argv[1],"wb");
+        assert(output);
+        auto &pixels=DisplayManager::graphics.pixels;
+        plan.art=26;
+        DisplayManager::graphics.top=26;
+        for (unsigned i=0;i<=unsigned(Icon::Storm);++i) {
+            for (auto &row:pixels) for (auto &pixel:row) pixel=color(plan.bg);
+            startIcon(Icon(i));
+            for (unsigned frame=0;frame<=artFrames;++frame) {
+                if (frame) tick(artFrameMs);
+                assert(fwrite(pixels,sizeof(pixels),1,output)==1);
+            }
+        }
+        assert(fclose(output)==0);
+    }
+    puts("Autonomous fetch, animation, offline playback, retry, rollover, stop and second layout passed");
 }

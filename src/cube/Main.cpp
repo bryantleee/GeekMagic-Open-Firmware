@@ -312,7 +312,7 @@ static void poll() {
     }
     if (!rescue) {
         refreshDisplay();
-        if (online && !trial && !pending && !pairing && !expired && !currentGif.length()) tickApplet();
+        if (!trial && !pending && !pairing && !expired && !currentGif.length()) tickApplet(online);
         if (!confirmed && !expired && !trial && millis() >= CONFIRM_MS)
             confirmed = mark(checkpoint());
     }

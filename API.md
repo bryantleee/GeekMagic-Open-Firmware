@@ -42,6 +42,8 @@ Requests for an unknown operation or outside the active role return 403. Missing
 
 ## Autonomous applets
 
+Release local.6 advertises `weather_animation: true` in display state. With a running weather applet, `applet.animating` indicates whether motion is enabled and `applet.frames` counts icon frames drawn since activation or boot. The `updates` counter still counts successful forecast fetches. A nonnegative `art` position enables local playback by default. Keep the 102-pixel icon band clear of text. Layouts with overlapping row bounds retain a still image. Stopping the schedule freezes the displayed frame.
+
 On local.5+, read `providers` from `GET /display/state`. Each supported provider fixes the endpoint, schema and authentication in the signed firmware. A new layout can select existing outputs using data alone. For Home Assistant, a service on the HA host can also push scenes with the existing display role, keeping HA credentials off the cube.
 
 Only an admin on the paired network can activate a device schedule. The following example uses public sample coordinates. Send compact JSON to `POST /applet` and review the [network requirements](readme.md#optional-autonomous-weather) before enabling.
