@@ -28,5 +28,6 @@ jobs:
           pio run
           c++ -std=c++17 -Wall -Wextra -Werror -Iinclude -I.pio/libdeps/esp12e/ArduinoJson/src test/weather.cpp -o "$RUNNER_TEMP/test-weather"
           "$RUNNER_TEMP/test-weather"
+          python test/test_applet_runtime.py
           python scripts/preflight.py
         # No cache, release or artifact upload. Binaries contain private keys.

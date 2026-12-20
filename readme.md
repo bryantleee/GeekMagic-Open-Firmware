@@ -2,7 +2,7 @@
 
 Local display firmware for the 25 mm glass cube with a 4 MB ESP8266 and a 240 × 240 ST7789 panel. This fork retains the display and GIF drivers from [Times-Z](https://github.com/Times-Z/GeekMagic-Open-Firmware) and provides an HTTPS API and a Python controller. Home Assistant is optional.
 
-**Experimental.** A signed update from local.2 to local.3 and GIF playback have been exercised on one paired cube. Recovery and other hardware variants remain unverified. GeekMagic sells several similar devices. Confirm the exact model, flash size and controller. Do not install on a Cube-Max, ESP32 or unknown clone.
+**Experimental.** Signed updates through local.5, GIF playback, automatic media selection and autonomous weather after a software restart have been exercised on one paired cube. Recovery and other hardware variants remain unverified. GeekMagic sells several similar devices. Confirm the exact model, flash size and controller. Do not install on a Cube-Max, ESP32 or unknown clone.
 
 ## Local build
 
@@ -41,7 +41,7 @@ After either route boots the application, join the temporary `Cube-…` network 
 python scripts/cube.py --host 192.168.4.1 pair
 ```
 
-For a local clock, add `--ntp 192.168.10.1 --offset -300` with your own private time server and UTC offset in minutes. The offset is fixed. Without a server the application never starts a time client.
+For a local clock, add `--ntp 192.168.10.1 --offset -300` with your own private time server and UTC offset in minutes. The offset is fixed. Without a configured server the time client stays off unless you enable autonomous weather.
 
 A queued response starts a 30-second RAM-only trial. The cube checks the requested SSID, IP assignment and HTTPS listener before saving. It alternates encrypted records between the EEPROM sector and the spare sector immediately below it, verifying each write. A failed trial returns to saved settings, or opens a fresh protected setup window on an unpaired device. Ordinary outages retry the existing network. A successful trial cannot confirm that your router allows controller access.
 
@@ -107,6 +107,7 @@ c++ -std=c++17 -Wall -Wextra -Werror -Iinclude test/startup.cpp -o .pio/test-sta
 .pio/test-startup
 c++ -std=c++17 -Wall -Wextra -Werror -Iinclude -I.pio/libdeps/esp12e/ArduinoJson/src test/weather.cpp -o .pio/test-weather
 .pio/test-weather
+python3 test/test_applet_runtime.py
 python3 test/test_controller.py -v
 python3 scripts/preflight.py
 python3 test/test_decoder.py
