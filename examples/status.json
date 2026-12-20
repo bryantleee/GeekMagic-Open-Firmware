@@ -1,0 +1,8 @@
+{
+  "background": "#071522",
+  "lines": [
+    {"text": "HOME", "size": 2, "y": 26, "color": "#7dd3fc"},
+    {"text": "72 F", "size": 6, "y": 91, "color": "#ffffff"},
+    {"text": "All doors closed", "size": 2, "y": 186, "color": "#86efac"}
+  ]
+}

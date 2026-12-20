@@ -1,0 +1,10 @@
+.git
+.pio
+**/*.pem
+**/*.key
+**/*.crt
+**/*.bin*
+**/config.json
+**/admin.json
+**/display.json
+**/DeviceIdentity.h

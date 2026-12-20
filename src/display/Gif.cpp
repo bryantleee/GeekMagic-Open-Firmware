@@ -21,6 +21,7 @@
 #include "display/DisplayManager.h"
 #include <Arduino_GFX_Library.h>
 #include <array>
+#include <new>
 static constexpr uint32_t GIF_MAX_MS_PER_FILE = 20000U;
 static constexpr uint8_t GIF_TARGET_FPS = 30U;
 static constexpr uint32_t GIF_FRAME_MS = 1000U / GIF_TARGET_FPS;
@@ -53,7 +54,8 @@ Gif::~Gif() {
  */
 auto Gif::begin() -> bool {
     if (m_gif == nullptr) {
-        m_gif = new AnimatedGIF();
+        if (ESP.getMaxFreeBlockSize() < sizeof(AnimatedGIF) + 128) return false;
+        m_gif = new (std::nothrow) AnimatedGIF();
 
         if (m_gif == nullptr) {
             return false;

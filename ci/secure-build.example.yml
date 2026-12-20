@@ -1,0 +1,28 @@
+name: Secure cube build
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Test roles and local HTTPS
+        run: |
+          c++ -std=c++17 -Wall -Wextra -Werror -Iinclude test/policy.cpp -o "$RUNNER_TEMP/test-policy"
+          "$RUNNER_TEMP/test-policy"
+          python3 test/test_controller.py -v
+      - name: Build with an ephemeral profile
+        run: |
+          umask 077
+          export CUBE_PROFILE="$RUNNER_TEMP/ci-cube"
+          python3 -m venv "$RUNNER_TEMP/venv"
+          . "$RUNNER_TEMP/venv/bin/activate"
+          python -m pip install platformio==6.2.0
+          python scripts/identity.py init
+          pio run
+          python scripts/verify_build.py
+        # No cache, release or artifact upload. Binaries contain private keys.

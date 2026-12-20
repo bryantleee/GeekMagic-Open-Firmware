@@ -23,14 +23,14 @@
 #include <algorithm>
 #include <Arduino.h>
 
-#include "project_version.h"
+#include "cube/App.h"
 #include "display/DisplayManager.h"
 #include "config/ConfigManager.h"
 #include "display/Gif.h"
 
 static Gif* g_gif = nullptr;
 
-extern ConfigManager configManager;
+
 
 static Arduino_HWSPI g_lcdBus = Arduino_HWSPI(LCD_DC_GPIO, -1, &SPI, true);
 static Arduino_ST7789 g_lcd = Arduino_ST7789(&g_lcdBus, -1, 0, true, LCD_W, LCD_H);
@@ -374,7 +374,7 @@ static void lcdEnsureInit() {
 
     lcdBacklightOn();
 
-    uint8_t rotation = configManager.getLCDRotationSafe();
+    uint8_t rotation = LCD_ROTATION;
 
     // SPI mode 3 is required. This toggles the pin from LOW to HIGH after reset, which my guess
     // is after reset "initializes" the SPI interface of the display, as CS is tied to GND?
@@ -583,7 +583,7 @@ auto DisplayManager::drawStartup(String currentIP) -> void {
 
     DisplayManager::drawTextWrapped(DISPLAY_PADDING, titleY, "GeekMagic Open Firmware", fontSize, LCD_WHITE, LCD_BLACK,
                                     false);
-    DisplayManager::drawTextWrapped(DISPLAY_PADDING, titleY + THREE_LINES_SPACE, String(PROJECT_VER_STR), fontSize,
+    DisplayManager::drawTextWrapped(DISPLAY_PADDING, titleY + THREE_LINES_SPACE, String(cube::VERSION), fontSize,
                                     LCD_WHITE, LCD_BLACK, false);
     DisplayManager::drawTextWrapped(DISPLAY_PADDING, (titleY + THREE_LINES_SPACE + TWO_LINES_SPACE), "IP: " + currentIP,
                                     fontSize, LCD_WHITE, LCD_BLACK, false);
@@ -729,3 +729,7 @@ auto DisplayManager::update() -> void {
  * @return void
  */
 auto DisplayManager::clearScreen() -> void { g_lcd.fillScreen(LCD_BLACK); }
+
+void DisplayManager::releaseDecoder() { if (g_gif) g_gif->stop(); }
+
+bool DisplayManager::isPlaying() { return g_gif && g_gif->isPlaying(); }

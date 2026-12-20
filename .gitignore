@@ -44,3 +44,23 @@ include/project_version.h
 .vscode/c_cpp_properties.json
 .vscode/launch.json
 config.json
+
+# Device profiles, private credentials and local build products
+.cube*/
+private/
+out/
+*.pem
+*.key
+*.der
+*.p12
+*.crt
+*.env
+*.signed
+credentials*.json
+device*.json
+DeviceIdentity.h
+
+admin.json
+display.json
+SHA256SUMS
+*.bin.gz
