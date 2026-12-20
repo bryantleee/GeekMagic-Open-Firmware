@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: HelloCubic local display
-  version: 2.0.0-local.3
+  version: 2.0.0-local.4
 servers:
 - url: https://{cube}
   variables:
@@ -56,6 +56,9 @@ paths:
             application/json:
               schema:
                 type: object
+                properties:
+                  playing: {type: string}
+                  startup: {type: string, description: Remembered media basename or empty string}
         default:
           description: Error. See API.md.
   /api/v1/display/text:
@@ -295,6 +298,10 @@ paths:
             schema:
               type: object
               properties:
+                resume:
+                  type: boolean
+                  default: false
+                  description: Persist this filename after the decoder opens successfully
                 name:
                   type: string
                   pattern: ^[A-Za-z0-9_-]{1,24}\.gif$

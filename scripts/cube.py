@@ -109,7 +109,10 @@ def main():
     text.add_argument("--color", default="#ffffff")
     text.add_argument("--size", type=int, default=2)
     for action in ["play", "delete"]:
-        commands.add_parser(action).add_argument("name")
+        media = commands.add_parser(action)
+        media.add_argument("name")
+        if action == "play":
+            media.add_argument("--resume", action="store_true", help="Remember this file across power cycles on local.4+")
     for action in ["upload", "screen"]:
         commands.add_parser(action).add_argument("file", type=Path)
     for action in ["brightness", "rotation"]:
@@ -143,6 +146,8 @@ def main():
         body = json.loads(args.file.read_text())
     elif args.action in ("play", "delete"):
         body = {"name": args.name}
+        if args.action == "play" and args.resume:
+            body["resume"] = True
     elif args.action in ("brightness", "rotation"):
         body = {"percent" if args.action == "brightness" else "rotation": args.value}
     elif args.action == "upload":

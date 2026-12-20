@@ -3,6 +3,7 @@
 #include "cube/Hardware.h"
 #include "display/DisplayManager.h"
 #include <LittleFS.h>
+#include <ESP8266mDNS.h>
 #include <Crypto.h>
 #include "DeviceIdentity.h"
 #include <ctime>
@@ -17,6 +18,7 @@ static Settings candidate{};
 static bool trial = false, pending = false, rolledBack = false;
 static bool online = false, expired = false, blocked = false;
 static bool confirmed = false, setupOnRestart = false;
+static bool advertising = false;
 static uint32_t opened = 0, stationSince = 0, bootFailures = 0;
 static uint32_t activeRecord = 0;
 constexpr uint32_t MAGIC = 0x474d0202;
@@ -201,7 +203,11 @@ static void boot() {
     mounted = LittleFS.begin();
     restore();
     if (path == BootPath::Setup || !activeRecord) openAP();
-    else join(settings);
+    else {
+        join(settings);
+        // Allow an existing media selection to work even during a router outage.
+        armStartup(bootFailures ? 0 : 15000);
+    }
 }
 
 static void rollback() {
@@ -244,6 +250,8 @@ static void network() {
     } else if (!connected) {
         if (online) {
             online = false;
+            if (advertising) MDNS.close();
+            advertising = false;
             stationSince = millis();
             stopServer();
         } else if (duration >= TRIAL_MS) {
@@ -260,9 +268,15 @@ static void network() {
         return;
     }
     online = true;
+    char hostname[sizeof(identity::LOCAL_NAME)];
+    memcpy_P(hostname, identity::LOCAL_NAME, sizeof(hostname));
+    advertising = MDNS.begin(hostname);
     if (settings.ntp[0]) configTime(0, 0, settings.ntp);
     static bool first = true;
-    if (first) banner("Cube ready", WiFi.localIP().toString(), VERSION);
+    if (first && !currentGif.length()) {
+        banner("Cube ready", WiFi.localIP().toString(), VERSION);
+        if (!bootFailures) armStartup(6000);
+    }
     first = false;
 }
 
@@ -278,6 +292,7 @@ static void poll() {
         }
     }
     network();
+    if (online && advertising) MDNS.update();
     if (!expired && (online || pairing || rescue) && !restarting) serve();
     if (restarting) {
         mark(checkpoint(0, setupOnRestart));

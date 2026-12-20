@@ -24,6 +24,9 @@ extern String currentGif;
 
 void banner(const String &title, const String &line, const String &detail = "");
 void refreshDisplay();
+void armStartup(uint32_t wait);
+void cancelStartup();
+void forgetDeletedMedia(const char *name);
 void suspendPlayback();
 void clear();
 int render(Op op, JsonDocument &doc);

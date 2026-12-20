@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "cube/App.h"
+#include "cube/Startup.h"
 #include "display/DisplayManager.h"
 #include "config/ConfigManager.h"
 #include <LittleFS.h>
@@ -12,6 +13,23 @@ static int brightness = 100;
 static int rotation = LCD_ROTATION;
 static time_t lastMinute = -1;
 static bool resume = false;
+static Startup startup;
+static bool remember = false;
+
+void armStartup(uint32_t wait) {
+    if (!mounted) return;
+    startup.read(LittleFS);
+    startup.arm(millis(), wait);
+}
+
+void cancelStartup() {
+    startup.cancel();
+    if (mounted) startup.save(LittleFS, "");
+}
+
+void forgetDeletedMedia(const char *name) {
+    if (!strcmp(name, startup.name)) cancelStartup();
+}
 
 static void line(const char *value, int size, int y, uint16_t ink, uint16_t background) {
     auto *gfx = DisplayManager::getGfx();
@@ -47,14 +65,24 @@ void suspendPlayback() {
 }
 
 void refreshDisplay() {
+    if (startup.due(millis()) && !currentGif.length() && !pairing && !rescue &&
+        LittleFS.exists(String("/cube/") + startup.name)) {
+        currentGif = startup.name;
+        resume = true;
+    }
     if (resume) {
         resume = false;
         if (!DisplayManager::playGifFullScreen(String("/cube/") + currentGif)) {
+            remember = false;
             clear();
             mode = "gif_error";
             return;
         }
         mode = "gif";
+        if (remember) {
+            startup.save(LittleFS, currentGif.c_str());
+            remember = false;
+        }
     }
     DisplayManager::update();
     if (currentGif.length() && !DisplayManager::isPlaying()) clear();
@@ -79,6 +107,7 @@ void state(JsonDocument &out) {
     out["brightness"] = brightness;
     out["rotation"] = rotation;
     out["playing"] = currentGif;
+    out["startup"] = startup.name;
     out["storage"] = mounted;
     out["clock_synced"] = time(nullptr) > 1600000000;
     out["free_heap"] = ESP.getFreeHeap();
@@ -112,16 +141,19 @@ int render(Op op, JsonDocument &doc) {
         if (!doc["rotation"].is<int>()) return 400;
         const int value = doc["rotation"];
         if (value < 0 || value > 7) return 400;
+        cancelStartup();
         clear();
         rotation = value;
         DisplayManager::getGfx()->setRotation(rotation);
     } else if (op == Op::Clock) {
         if (!settings.ntp[0]) return 409;
+        cancelStartup();
         clear();
         mode = "clock";
         lastMinute = -1;
         refreshDisplay();
     } else if (op == Op::Stop) {
+        cancelStartup();
         clear();
     } else if (op == Op::Play) {
         const char *name = doc["name"];
@@ -129,6 +161,10 @@ int render(Op op, JsonDocument &doc) {
         if (!mounted) return 409;
         String path = String("/cube/") + name;
         if (!LittleFS.exists(path)) return 404;
+        if (!doc["resume"].isNull() && !doc["resume"].is<bool>()) return 400;
+        remember = doc["resume"] | false;
+        startup.cancel();
+        if (!remember) cancelStartup();
         currentGif = name;
         resume = true;
         return 202;
@@ -141,6 +177,7 @@ int render(Op op, JsonDocument &doc) {
         // Validate the whole scene before interrupting the existing one.
         for (bool paint : {false, true}) {
             if (paint) {
+                cancelStartup();
                 clear();
                 if (bg) DisplayManager::getGfx()->fillScreen(bg);
             }

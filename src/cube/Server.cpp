@@ -187,7 +187,9 @@ static int dispatch(Client &client, JsonDocument &reply) {
             const char *name = doc["name"];
             if (!validGifName(name) || strlen(name) != doc["name"].as<JsonString>().size()) return 400;
             if (!mounted || currentGif == name) return 409;
-            return LittleFS.remove(String("/cube/")+name) ? 200 : 404;
+            if (!LittleFS.remove(String("/cube/")+name)) return 404;
+            forgetDeletedMedia(name);
+            return 200;
         }
         default: {
             int result = render(op, doc);

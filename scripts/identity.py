@@ -89,7 +89,11 @@ def header(p, out, target="esp12e"):
     pub = openssl("x509", "-in", p / "cube.crt", "-pubkey", "-noout")
     if pub != openssl("pkey", "-in", p / "tls.key", "-pubout"):
         raise SystemExit("Certificate and key differ")
+    hostname = data["display"]["name"]
+    if not re.fullmatch(r"cube-[0-9a-f]{10}\.local", hostname) or hostname != data["admin"]["name"]:
+        raise SystemExit("Inconsistent local name")
     arrays = {
+        "LOCAL_NAME": hostname.removesuffix(".local").encode("ascii") + b"\0",
         "SETTINGS_KEY": (p / "storage.key").read_bytes(),
         "TLS_CERT": cert,
         "TLS_KEY": openssl("ec", "-in", p / "tls.key", "-outform", "DER"),

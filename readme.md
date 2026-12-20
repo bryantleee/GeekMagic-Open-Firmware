@@ -1,4 +1,4 @@
-# GeekMagic HelloCubic-Lite · 2.0.0-local.3
+# GeekMagic HelloCubic-Lite · 2.0.0-local.4
 
 Local display firmware for the 25 mm glass cube with a 4 MB ESP8266 and a 240 × 240 ST7789 panel. This fork retains the display and GIF drivers from [Times-Z](https://github.com/Times-Z/GeekMagic-Open-Firmware) and provides an HTTPS API and a Python controller. Home Assistant is optional.
 
@@ -62,7 +62,11 @@ python3 scripts/cube.py play ready.gif
 python3 scripts/cube.py stop
 ```
 
-Provide your own trusted GIFs (up to 240 × 240 pixels, 512 KiB each, 20 files). Names use 1–24 letters, digits, underscores or hyphens and the lowercase `.gif` suffix. Stop playback before replacing or deleting that file. The controller also supports `clock`, `rotation 4` and `delete ready.gif`. Scenes and brightness are volatile. The screen boots to the address banner.
+Provide your own trusted GIFs (up to 240 × 240 pixels, 512 KiB each, 20 files). Names use 1–24 letters, digits, underscores or hyphens and the lowercase `.gif` suffix. Stop playback before replacing or deleting that file. The controller also supports `clock`, `rotation 4` and `delete ready.gif`.
+
+Release local.4 rejoins saved Wi-Fi and advertises the profile's randomly assigned `.local` name via multicast DNS on the paired LAN. Discovery requires local multicast. Clients must still pin the device certificate before sending a credential. Use an address reservation on networks that suppress multicast.
+
+Use `python scripts/cube.py play ready.gif --resume` to remember a trusted file across restarts. Check the `startup` filename in `state`. The address banner stays visible for about six seconds before playback. If the router is offline the cube tries the saved media after 15 seconds. Early boot failures skip auto-play to allow recovery. Stop, a different display scene, or playback without `--resume` clears this selection. Brightness and live applet data remain volatile.
 
 Playback is queued. To verify, wait a few seconds and check `state` for mode `gif` and the requested filename. The decoder releases its memory during HTTPS connections, so even a status check restarts the loop. Avoid frequent polling. Mode `gif_error` means the cube could not start or resume playback.
 
@@ -93,6 +97,8 @@ PlatformIO builds both the application and an installer that shares only the dis
 ```sh
 c++ -std=c++17 -Wall -Wextra -Werror -Iinclude test/policy.cpp -o .pio/test-policy
 .pio/test-policy
+c++ -std=c++17 -Wall -Wextra -Werror -Iinclude test/startup.cpp -o .pio/test-startup
+.pio/test-startup
 python3 test/test_controller.py -v
 python3 scripts/preflight.py
 python3 test/test_decoder.py

@@ -1,6 +1,6 @@
 # Cube API v1
 
-The service listens only on TCP 443 with TLS 1.2. Use the certificate and DNS name in the device profile to validate the server, and verify the SHA-256 certificate fingerprint before sending `Authorization: Bearer <token>`. The name identifies the certificate and does not require a DNS lookup. [The controller](scripts/cube.py) connects directly by IPv4 and sets the TLS name separately.
+The control service listens on TCP 443 with TLS 1.2. Release local.4 advertises the profile hostname with mDNS (UDP 5353) on the paired LAN. Treat discovery as an address hint. Use the certificate and DNS name in the device profile to validate the server, and verify the SHA-256 certificate fingerprint before sending `Authorization: Bearer <token>`. [The controller](scripts/cube.py) connects by IPv4 and sets the TLS name separately.
 
 All commands below use `/api/v1` as a prefix. Send one request per connection. Use a fixed Content-Length, short ASCII headers and application/json bodies of at most 768 bytes. No browser UI, CORS, redirects, HTTP, chunked requests or `Expect` handshake. Send binary transfers in TLS writes of at most 1,024 bytes. Treat non-2xx status codes and JSON status `error` as failure.
 
@@ -15,7 +15,7 @@ All commands below use `/api/v1` as a prefix. Send one request per connection. U
 | POST /display/rotation | `{"rotation":4}` with a value from 0 to 7. Clears the previous scene. |
 | POST /display/clock | Uses the optional local time server. Returns 409 if disabled. |
 | GET /gif | Array `files` with names and byte sizes, plus filesystem capacity, use and free space. |
-| POST /gif/play | `{"name":"ready.gif"}` returns HTTP 202 with status `queued`. |
+| POST /gif/play | `{"name":"ready.gif","resume":true}` returns HTTP 202 with status `queued`. Optional `resume` defaults to false. On local.4+, check `startup` in display state after playback opens to confirm the remembered name. Stop, playing without resume, or selecting a different non-media scene clears it. |
 | POST /gif/stop | Stops any scene and clears the screen. Brightness remains unchanged. |
 
 Text uses printable ASCII with scale 1–6, default 2. Each character occupies 6 × 8 pixels times scale. Rows are horizontally centered. The optional `y` is the top coordinate and defaults to vertical centering. Keep rows within 240 × 240. Colors use six hexadecimal digits after #. Invalid rows leave the current scene intact.
