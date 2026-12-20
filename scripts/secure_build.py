@@ -12,6 +12,7 @@ if env.subst("$PIOENV") == "esp12e":
     subprocess.run([cmd[0], str(Path(script).with_name("split_gif.py")),
                     str(library), str(directory)], check=True)
     env.Append(CPPDEFINES=["CUBE_SPLIT_GIF"])
+    subprocess.run([cmd[0], str(Path(script).with_name("weather_art.py")), str(directory)], check=True)
 env.Append(CPPPATH=[str(directory)])
 
 

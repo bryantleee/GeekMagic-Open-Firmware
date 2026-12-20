@@ -171,7 +171,8 @@ static int dispatch(Client &client, JsonDocument &reply) {
     }
     switch (op) {
         case Op::Health: health(reply); return 200;
-        case Op::State: state(reply); return 200;
+        case Op::State: state(reply); appletState(reply); return 200;
+        case Op::Applet: return configureApplet(doc);
         case Op::Network: return configure(doc);
         case Op::Reboot: restarting = true; return 200;
         case Op::Setup: restarting = requestSetup(); return restarting ? 200 : 500;
@@ -193,6 +194,7 @@ static int dispatch(Client &client, JsonDocument &reply) {
         }
         default: {
             int result = render(op, doc);
+            if ((result == 200 || result == 202) && op != Op::Brightness && !disableApplet()) return 500;
             if (result == 200) reply["status"] = op == Op::Stop ? "stopped" : "ok";
             return result;
         }

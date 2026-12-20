@@ -31,6 +31,7 @@ The admin token also permits display actions in normal operation. The temporary 
 | GET /health | Normal and rescue. Returns `version`, `release`, `uptime_s`, `reset_reason`, `free_heap`, `largest_free_block`, `flash_bytes`, `ota_bytes`, `storage`, `rescue`, `boot_failures`, `boot_confirmed` and `wifi_rollback`. Memory sizes are bytes, sampled during HTTPS. OTA space is the staging area before the package limit. Failure counters and rollback describe the current boot. |
 | POST /wifi/connect | Setup only. `ssid` (1–32 bytes), `password` (8–63 bytes), optional `ntp` private IPv4 address and `offset` UTC minutes from −720 to 840. HTTP 202 queues a 30-second trial. Check the resulting IP and health before assuming success. |
 | POST /setup | Requests one protected setup window after restart. |
+| POST /applet | Paired admin only. Enable a saved layout (202) or disable it (200). |
 | PUT /gif | Binary `image/gif` body and `X-Filename` header. The device stages the file before renaming. Only upload trusted images. Header and size checks do not guarantee a valid stream. |
 | DELETE /gif | JSON `name` field. |
 | POST /storage/initialize | Explicit destructive opt-in for an unmounted filesystem. See [the guide](readme.md). |
@@ -38,3 +39,22 @@ The admin token also permits display actions in normal operation. The temporary 
 | POST /reboot | Restart the cube. |
 
 Requests for an unknown operation or outside the active role return 403. Missing or incorrect credentials return 401. Other errors include 400 for invalid data, 404 for missing media, 409 for incompatible state, 413 for a size limit, 422 for rejected content and 507 for a storage error.
+
+## Autonomous applets
+
+On local.5+, read `providers` from `GET /display/state`. Each supported provider fixes the endpoint, schema and authentication in the signed firmware. A new layout can select existing outputs using data alone. For Home Assistant, a service on the HA host can also push scenes with the existing display role, keeping HA credentials off the cube.
+
+Only an admin on the paired network can activate a device schedule. The following example uses public sample coordinates. Send compact JSON to `POST /applet` and review the [network requirements](readme.md#optional-autonomous-weather) before enabling.
+
+```json
+{
+  "provider":"open-meteo","id":"forecast","city":"SAMPLE","lat":36.6,"lon":-121.89,
+  "unit":"F","interval":900,"art":26,"background":"#071c32",
+  "rows":[["city",2,6,"#85cdff"],["temp",5,132,"#ffffff"],
+          ["condition",2,179,"#ffca79"],["range",2,202,"#d5eaff"],["detail",1,226,"#8de5db"]]
+}
+```
+
+All ten fields are required. Use a lowercase ID beginning with a letter, followed by lowercase letters, digits or hyphens (32 characters total), a printable ASCII city label of at most 20 characters, geographic coordinates, unit `F` or `C`, and a refresh interval of 900–86400 seconds. Use `art` from 0 to 138 for the top of a centered 144 × 102 pixel icon or −1 for text only. One to six rows select a field (city, temp, condition, range, detail or stamp), maximum scale (1–6), Y position and RGB colour. Leave room for the icon. Use Open-Meteo attribution in the controller and review the provider's terms for your use.
+
+The response confirms queuing. Check `applet.status` in display state for `queued`, `waiting_time`, `updated`, `network_error`, `tls_error` or `data_error`. The object also reports ID, provider, successful updates since activation or boot, seconds to the next attempt, and the most recent observation time and icon index when available. A single active selection survives normal restarts. Early boot failures skip automatic loading. Send `{"enabled":false}` to remove it, leaving the screen unchanged. Selecting a different scene or playing or stopping media cancels the applet. Brightness and status requests preserve it.

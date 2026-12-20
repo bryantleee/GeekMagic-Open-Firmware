@@ -33,6 +33,8 @@ int main() {
         }
     }
     assert(display == 9 && setup == 2);
+    assert(authorize("POST", "/api/v1/applet", Role::Admin, false) == Op::Applet);
+    assert(authorize("POST", "/api/v1/applet", Role::Display, false) == Op::None);
     assert(authorize("GET", "/api/v1/health", Role::Display, false) == Op::None);
     BootRecord checkpointed{};
     for (unsigned failures = 0; failures < 3; ++failures) {

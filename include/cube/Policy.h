@@ -12,7 +12,7 @@ constexpr size_t MAX_GIFS = 20;
 enum class Role { None, Display, Admin };
 enum class Op {
     None, State, Text, Screen, Brightness, Play, Stop, List, Rotation, Clock,
-    Upload, Delete, Network, Update, Reboot, Setup, Initialize, Health
+    Upload, Delete, Network, Update, Reboot, Setup, Initialize, Health, Applet
 };
 struct Route {
     const char *method;
@@ -23,6 +23,7 @@ struct Route {
 };
 constexpr Route routes[] = {
     {"GET", "/api/v1/health", Op::Health, Role::Admin, false},
+    {"POST", "/api/v1/applet", Op::Applet, Role::Admin, false},
     {"GET", "/api/v1/display/state", Op::State, Role::Display, false},
     {"POST", "/api/v1/display/text", Op::Text, Role::Display, false},
     {"POST", "/api/v1/display/screen", Op::Screen, Role::Display, false},

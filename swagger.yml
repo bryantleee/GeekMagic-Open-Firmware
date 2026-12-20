@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: HelloCubic local display
-  version: 2.0.0-local.4
+  version: 2.0.0-local.5
 servers:
 - url: https://{cube}
   variables:
@@ -44,6 +44,26 @@ paths:
                   storage: {type: boolean}
         default:
           description: Error. See API.md.
+  /api/v1/applet:
+    post:
+      operationId: Applet
+      x-minimum-role: Admin
+      x-mode: normal
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: Open-Meteo layout or disable command. See API.md.
+            example: {enabled: false}
+      responses:
+        '200':
+          description: Schedule removed
+        '202':
+          description: Layout persisted and first fetch queued
+        default:
+          description: Error. See API.md.
   /api/v1/display/state:
     get:
       operationId: State
@@ -59,6 +79,8 @@ paths:
                 properties:
                   playing: {type: string}
                   startup: {type: string, description: Remembered media basename or empty string}
+                  providers: {type: array, items: {type: string}}
+                  applet: {type: object, description: Active autonomous applet and refresh status}
         default:
           description: Error. See API.md.
   /api/v1/display/text:

@@ -275,7 +275,10 @@ static void network() {
     static bool first = true;
     if (first && !currentGif.length()) {
         banner("Cube ready", WiFi.localIP().toString(), VERSION);
-        if (!bootFailures) armStartup(6000);
+        if (!bootFailures) {
+            armStartup(6000);
+            restoreApplet();
+        }
     }
     first = false;
 }
@@ -309,6 +312,7 @@ static void poll() {
     }
     if (!rescue) {
         refreshDisplay();
+        if (online && !trial && !pending && !pairing && !expired && !currentGif.length()) tickApplet();
         if (!confirmed && !expired && !trial && millis() >= CONFIRM_MS)
             confirmed = mark(checkpoint());
     }

@@ -1,4 +1,4 @@
-# GeekMagic HelloCubic-Lite · 2.0.0-local.4
+# GeekMagic HelloCubic-Lite · 2.0.0-local.5
 
 Local display firmware for the 25 mm glass cube with a 4 MB ESP8266 and a 240 × 240 ST7789 panel. This fork retains the display and GIF drivers from [Times-Z](https://github.com/Times-Z/GeekMagic-Open-Firmware) and provides an HTTPS API and a Python controller. Home Assistant is optional.
 
@@ -88,7 +88,13 @@ The package starts with a signed 16-byte prefix containing the target, release a
 
 [REST reference](API.md) · [OpenAPI](swagger.yml) · [Historical upstream notes](https://github.com/Times-Z/GeekMagic-Open-Firmware/blob/v1.6.0/readme.md)
 
-Allow the controller to initiate TCP 443 to the cube. Allow DHCP, replies and optionally UDP 123 to the configured private time server. Block other outbound connections and internet access. A display client needs only the matching `display.json` and `cube.crt` in a private profile directory. Keep administrator and signing credentials off the automation server.
+Allow the controller to initiate TCP 443 to the cube. Allow DHCP, replies and optionally UDP 123 to the configured private time server. Keep outbound internet access blocked for local-only use. A display client needs only the matching `display.json` and `cube.crt` in a private profile directory. Keep administrator and signing credentials off the automation server.
+
+### Optional autonomous weather
+
+Release local.5 adds an admin-only [applet selection](API.md#autonomous-applets). A saved layout can refresh directly on the cube across restarts. The only supported internet provider is [Open-Meteo](https://open-meteo.com/en/docs). Enabling it requires DNS and TCP 443 to `api.open-meteo.com`. The provider sees the source IP and coordinates rounded to three decimals. City labels and device credentials stay local. When no private time server is configured, weather also uses UDP 123 to [time.cloudflare.com](https://developers.cloudflare.com/time-services/ntp/). NTP is unauthenticated. Prefer a trusted LAN time source. Without valid time, the applet waits. TLS 1.2 requires a valid chain to a bundled [ISRG root](https://letsencrypt.org/certificates/) and the forecast hostname. A change of issuing authority may require a signed update.
+
+Stopping the applet or selecting another screen disables forecast requests and the applet's public time sync. The schedule is off by default. The device stores the encrypted selection in LittleFS. Physical access to the firmware can expose its key. The local controller can be briefly unavailable during an outbound fetch. A failed request displays an error and retries after five minutes. A disconnected display can keep showing the last reading. Check the observation time.
 
 PlatformIO builds both the application and an installer that shares only the display driver and update support. Legacy v1 sources, UI, scripts, sample settings, mock server and backups are retained for reference and excluded from the firmware. Do not run old upload, release or filesystem scripts. The new build needs no `data/config.json`. GPL-3.0-or-later.
 
@@ -99,6 +105,8 @@ c++ -std=c++17 -Wall -Wextra -Werror -Iinclude test/policy.cpp -o .pio/test-poli
 .pio/test-policy
 c++ -std=c++17 -Wall -Wextra -Werror -Iinclude test/startup.cpp -o .pio/test-startup
 .pio/test-startup
+c++ -std=c++17 -Wall -Wextra -Werror -Iinclude -I.pio/libdeps/esp12e/ArduinoJson/src test/weather.cpp -o .pio/test-weather
+.pio/test-weather
 python3 test/test_controller.py -v
 python3 scripts/preflight.py
 python3 test/test_decoder.py
