@@ -54,12 +54,18 @@ Gif::~Gif() {
  */
 auto Gif::begin() -> bool {
     if (m_gif == nullptr) {
-        if (ESP.getMaxFreeBlockSize() < sizeof(AnimatedGIF) + 128) return false;
         m_gif = new (std::nothrow) AnimatedGIF();
 
         if (m_gif == nullptr) {
             return false;
         }
+#ifdef CUBE_SPLIT_GIF
+        if (!m_gif->buffersReady()) {
+            delete m_gif;
+            m_gif = nullptr;
+            return false;
+        }
+#endif
     }
 
     return true;
@@ -568,8 +574,9 @@ auto Gif::playAllFromLittleFS() -> bool {
     m_playing = true;
     m_stopRequested = false;
 
-    if (m_gif == nullptr) {
-        begin();
+    if (!begin()) {
+        m_playing = false;
+        return false;
     }
 
     if (!LittleFS.begin()) {

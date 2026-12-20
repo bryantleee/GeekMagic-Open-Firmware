@@ -6,7 +6,7 @@
 
 // One source of truth for the signed release and running version.
 // Increase on every release, including a repair based on earlier sources.
-#define CUBE_RELEASE 2
+#define CUBE_RELEASE 3
 #define CUBE_STR_(x) #x
 #define CUBE_STR(x) CUBE_STR_(x)
 

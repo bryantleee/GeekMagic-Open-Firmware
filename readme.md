@@ -1,8 +1,8 @@
-# GeekMagic HelloCubic-Lite · 2.0.0-local.2
+# GeekMagic HelloCubic-Lite · 2.0.0-local.3
 
 Local display firmware for the 25 mm glass cube with a 4 MB ESP8266 and a 240 × 240 ST7789 panel. This fork retains the display and GIF drivers from [Times-Z](https://github.com/Times-Z/GeekMagic-Open-Firmware) and provides an HTTPS API and a Python controller. Home Assistant is optional.
 
-**Experimental.** Tested by compilation and host tests. The initial upload, radio, TLS memory usage, rendering and recovery still need physical verification. GeekMagic sells several similar devices. Confirm the exact model, flash size and controller. Do not install on a Cube-Max, ESP32 or unknown clone.
+**Experimental.** A signed update from local.2 to local.3 and GIF playback have been exercised on one paired cube. Recovery and other hardware variants remain unverified. GeekMagic sells several similar devices. Confirm the exact model, flash size and controller. Do not install on a Cube-Max, ESP32 or unknown clone.
 
 ## Local build
 
@@ -64,6 +64,10 @@ python3 scripts/cube.py stop
 
 Provide your own trusted GIFs (up to 240 × 240 pixels, 512 KiB each, 20 files). Names use 1–24 letters, digits, underscores or hyphens and the lowercase `.gif` suffix. Stop playback before replacing or deleting that file. The controller also supports `clock`, `rotation 4` and `delete ready.gif`. Scenes and brightness are volatile. The screen boots to the address banner.
 
+Playback is queued. To verify, wait a few seconds and check `state` for mode `gif` and the requested filename. The decoder releases its memory during HTTPS connections, so even a status check restarts the loop. Avoid frequent polling. Mode `gif_error` means the cube could not start or resume playback.
+
+Release local.3 separates the two 8 KiB LZW buffers from the decoder object so GIF playback can resume on a fragmented heap. The total memory requirement is similar. The build verifies the three AnimatedGIF 2.2.3 source files and generates the modified copy under `.pio/build`, retaining the original 12-bit dictionary. Review [the generator](scripts/split_gif.py) before changing the library version.
+
 If `state` returns `"storage": false`, text and screen rendering still work. The firmware avoids auto-formatting storage. **`python3 scripts/cube.py initialize-media --erase-media` erases the media partition** and is accepted only when the filesystem is unmounted. Back up before using it. An existing readable volume uses its own `/cube` directory.
 
 ## Updates and recovery
@@ -91,7 +95,10 @@ c++ -std=c++17 -Wall -Wextra -Werror -Iinclude test/policy.cpp -o .pio/test-poli
 .pio/test-policy
 python3 test/test_controller.py -v
 python3 scripts/preflight.py
+python3 test/test_decoder.py
 ```
+
+After a PlatformIO build, pass paths to trusted full-frame opaque GIFs as additional arguments to `test/test_decoder.py`. The test compares frame timing and pixel checksums between the stock and modified libraries over ten rounds, with two loops per file. Without arguments it uses a tiny built-in smoke test.
 
 For a cross-language transfer test, compile `test/installer.cpp` with `-Iinclude` and the host BearSSL library, then set `CUBE_TEST_READER` to that executable when running the Python tests. The reader consumes only synthetic test data.
 

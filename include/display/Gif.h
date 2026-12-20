@@ -21,7 +21,11 @@
 #define SRC_DISPLAY_GIF_H
 
 #include <Arduino.h>
+#ifdef CUBE_SPLIT_GIF
+#include "CubeGifDecoder.h"
+#else
 #include <AnimatedGIF.h>
+#endif
 #include <LittleFS.h>
 #include <array>
 

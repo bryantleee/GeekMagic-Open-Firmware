@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: HelloCubic local display
-  version: 2.0.0-local.2
+  version: 2.0.0-local.3
 servers:
 - url: https://{cube}
   variables:
